@@ -119,6 +119,8 @@ existing children.
 | `dedup` | `DedupOptions \| boolean` | `false` | Coalesce identical in-flight requests |
 | `breaker` | `BreakerOptions \| boolean` | `false` | Fail fast while an origin is unhealthy |
 | `schema` | `StandardSchemaV1` | — | Validates `response.data`; also infers its type |
+| `onUploadProgress` | `(progress: Progress) => void` | — | Sends the body as a stream so bytes can be counted |
+| `onDownloadProgress` | `(progress: Progress) => void` | — | Supported on every runtime |
 
 ### Escape hatches
 
@@ -292,6 +294,46 @@ const { data } = await api.get("/users/1", { schema: User });
 
 The `StandardSchemaV1` interface is declared structurally, so Celero has no
 dependency — type or runtime — on any schema library.
+
+---
+
+## Progress
+
+```ts
+interface Progress {
+  loaded: number;   // bytes transferred so far
+  total?: number;   // only when knowable without buffering
+  ratio?: number;   // 0–1, present only with total
+  rate: number;     // bytes/second, 0 until measurable
+  done: boolean;    // true on the final report
+}
+```
+
+`total` is known for strings, `ArrayBuffer`, typed arrays, `Blob`/`File` and
+`URLSearchParams`. It is **not** known for `FormData` (the multipart encoding
+with its boundary would have to be buffered to measure) or for a
+`ReadableStream` body.
+
+### Upload support
+
+Implemented by sending the body as a `ReadableStream` and counting bytes as the
+transport pulls them — the Fetch standard has no upload progress event.
+
+| Runtime | Supported |
+| --- | --- |
+| Node 18+, Deno, Bun, Cloudflare Workers | yes |
+| Chrome / Edge 105+ | HTTP/2 and HTTP/3 only |
+| Safari, Firefox | no |
+
+Two behaviours follow from streaming the body:
+
+- `Content-Length` is restored when the size is known, so the request does not
+  silently fall back to chunked encoding. Browsers forbid setting this header.
+- The body is rebuilt for every retry attempt, so `retry` keeps working.
+
+Download progress has no such caveats and works on every runtime.
+
+Related exports: `sizeOf`, `countStream`, `withDownloadProgress`.
 
 ---
 

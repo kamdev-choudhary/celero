@@ -5,6 +5,28 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Default export**, so the package can be used without any setup the way
+  axios is: `import celero from "celero"; await celero.get(url)`. It is the
+  same instance as the named `celero` export.
+- **Upload progress** (`onUploadProgress`). The Fetch standard has no upload
+  progress event, so the body is sent as a `ReadableStream` and bytes are
+  counted as the transport pulls them. `Content-Length` is preserved when the
+  size is known, and the body is rebuilt per attempt so `retry` keeps working.
+  Supported on Node, Deno, Bun, Workers and Chromium over HTTP/2; not on Safari
+  or Firefox.
+- **Download progress** (`onDownloadProgress`), supported on every runtime.
+- `Progress` type, plus `sizeOf`, `countStream` and `withDownloadProgress`
+  exports.
+
+### Fixed
+
+- A response wrapped for download progress lost `response.url`, which would
+  have reported the pre-redirect URL. The final URL is now threaded through.
+
 ## [0.2.0] - 2026-09-21
 
 ### Added

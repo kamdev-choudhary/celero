@@ -44,6 +44,7 @@ const { data } = await api.get<User>("/users/123");
 - [Caching](#caching)
 - [Deduplication](#deduplication)
 - [Streaming: SSE and NDJSON](#streaming-sse-and-ndjson)
+- [Upload and download progress](#upload-and-download-progress)
 - [Schema validation](#schema-validation)
 - [Interceptors](#interceptors)
 - [Extending clients](#extending-clients)
@@ -79,6 +80,7 @@ Celero is that wrapper, written once and tested.
 | Validation | `as User` and hope | `schema` with Zod, Valibot or ArkType |
 | Outage behaviour | Retries pile on | Circuit breaker fails fast |
 | Caching | None | TTL, stale-while-revalidate, `ETag` |
+| Progress | No API at all | `onUploadProgress` / `onDownloadProgress` |
 
 What it deliberately is **not**: a request/response mocking framework, a cache,
 or a replacement for your data-fetching library. It is the transport layer.
@@ -744,6 +746,77 @@ stream.
 
 ---
 
+## Upload and download progress
+
+```ts
+await api.post("/uploads", file, {
+  onUploadProgress: ({ loaded, total, ratio, rate }) => {
+    bar.value = ratio ?? 0;
+    label.textContent = `${fmt(loaded)} / ${fmt(total)} at ${fmt(rate)}/s`;
+  },
+});
+
+await api.get("/export.zip", {
+  responseType: "blob",
+  onDownloadProgress: ({ ratio }) => (bar.value = ratio ?? 0),
+});
+```
+
+Each callback receives:
+
+```ts
+interface Progress {
+  loaded: number;   // bytes transferred so far
+  total?: number;   // only when the size is knowable up front
+  ratio?: number;   // 0–1, only when total is known
+  rate: number;     // bytes/second; 0 until measurable
+  done: boolean;    // true on the final report
+}
+```
+
+### How upload progress works, and where it works
+
+The Fetch standard has no upload progress event. Celero gets one by sending the
+body as a `ReadableStream` and counting bytes as the transport pulls them —
+which is a real measure of what has been handed to the connection.
+
+That has consequences worth knowing:
+
+| Runtime | Upload progress | Notes |
+| --- | --- | --- |
+| Node 18+, Deno, Bun | ✅ | Full support |
+| Chrome / Edge 105+ | ⚠️ | **HTTP/2 or HTTP/3 only** — request streaming is rejected on HTTP/1.1 |
+| Safari, Firefox | ❌ | No request streaming; the callback never fires |
+| Cloudflare Workers | ✅ | |
+
+Download progress works **everywhere**, because response bodies have always
+been streams.
+
+If you need upload progress in every browser, use `XMLHttpRequest` for that one
+request — `fetch` is injectable, so it stays a local decision:
+
+```ts
+const uploader = createClient({ fetch: xhrAdapter });
+```
+
+### Details
+
+- **`Content-Length` is preserved.** Streaming a body normally drops it and
+  falls back to chunked encoding, which breaks servers that require a length
+  (S3 presigned PUTs, for one). Celero sets it back whenever the size is known.
+  Browsers forbid setting this header and will use chunked regardless.
+- **Retries still work.** The body is rebuilt for each attempt, so enabling
+  progress does not silently disable `retry` the way a hand-rolled stream body
+  would.
+- **`FormData` reports no `total`.** Its encoded size, with the multipart
+  boundary, is not knowable without buffering the whole payload — so you get
+  `loaded` and `rate` but no percentage. Upload a `Blob`/`File` directly when
+  you need a percentage.
+- Progress callbacks are **not** debounced. Throttle them yourself before
+  touching the DOM on every chunk.
+
+---
+
 ## Schema validation
 
 `<T>` is an assertion. `schema` is a guarantee. Pass any
@@ -1097,8 +1170,10 @@ Things worth knowing before you adopt it:
   the first attempt and cannot be replayed, so retry is skipped for it.
 - **Retry order vs. interceptors.** Retries happen *inside* dispatch, below the
   interceptor chain. Response interceptors see only the final outcome.
-- **No upload or download progress.** The Fetch standard does not expose upload
-  progress; for downloads, use `responseType: "stream"` and count bytes.
+- **Upload progress needs request streaming.** It works on Node, Deno, Bun,
+  Workers and Chromium over HTTP/2, but not on Safari or Firefox. Download
+  progress works everywhere. See
+  [Upload and download progress](#upload-and-download-progress).
 - **Caching is transport-level, not a data layer.** There are no React hooks,
   no refetch on window focus and no cross-component invalidation. Pair it with
   TanStack Query or SWR if you want those.

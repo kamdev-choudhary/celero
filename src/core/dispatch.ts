@@ -10,6 +10,12 @@ import { defaultValidateStatus } from "./config.js";
 import { parseResponse } from "./response.js";
 import { validateWithSchema } from "./schema.js";
 import {
+  isReplayableBody,
+  sizeOf,
+  toCountedBody,
+  withDownloadProgress,
+} from "./progress.js";
+import {
   computeBackoff,
   defaultShouldRetry,
   parseRetryAfter,
@@ -72,13 +78,16 @@ function buildResponse<T>(
   response: Response,
   request: ResolvedRequest,
   ok: boolean,
+  finalUrl?: string,
 ): CeleroResponse<T> {
   return {
     data,
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
-    url: response.url || request.url,
+    // Wrapping for download progress builds a new Response, which has no url,
+    // so the pre-wrap value is threaded through to survive redirects.
+    url: finalUrl || response.url || request.url,
     ok,
     cached: false,
     raw: response,
@@ -136,10 +145,36 @@ export async function dispatch<T>(
   if (encoded.contentType && request.headers["content-type"] === undefined) {
     request.headers["content-type"] = encoded.contentType;
   }
-  const body = applyRequestTransform(encoded.body, request);
+  const rawBody = applyRequestTransform(encoded.body, request);
 
-  // A stream body is consumed by the first attempt and cannot be replayed.
-  const maxAttempts = isStream(body) ? 1 : policy.attempts + 1;
+  const onUploadProgress = options.onUploadProgress;
+  const trackUpload = onUploadProgress !== undefined && rawBody !== undefined;
+
+  // Counting bytes requires a stream body, and a stream cannot be replayed — so
+  // it is rebuilt per attempt whenever the source allows it. That keeps upload
+  // progress and retries working together instead of silently trading off.
+  const replayable = trackUpload ? isReplayableBody(rawBody) : !isStream(rawBody);
+  const maxAttempts = replayable ? policy.attempts + 1 : 1;
+
+  if (trackUpload) {
+    const knownSize = sizeOf(rawBody);
+    // A stream body drops Content-Length and falls back to chunked encoding.
+    // Restoring it keeps servers that require a length (S3 presigned PUTs, for
+    // one) working. Browsers forbid setting it, and ignore this.
+    if (knownSize !== undefined && request.headers["content-length"] === undefined) {
+      request.headers["content-length"] = String(knownSize);
+    }
+  }
+
+  const bodyFor = (): BodyInit | undefined => {
+    if (!trackUpload) return rawBody;
+    const counted = toCountedBody(rawBody, onUploadProgress);
+    if (!counted) return rawBody;
+    if (counted.contentType && request.headers["content-type"] === undefined) {
+      request.headers["content-type"] = counted.contentType;
+    }
+    return counted.body;
+  };
 
   for (let attempt = 1; ; attempt++) {
     request.attempt = attempt;
@@ -150,10 +185,16 @@ export async function dispatch<T>(
     if (external?.aborted) throw new CanceledError(request, external.reason);
 
     const handle = createAbortHandle(timeout, external);
+    const body = bodyFor();
     let response: Response;
+    let finalUrl = "";
 
     try {
       response = await fetchImpl(request.url, buildInit(request, body, handle.signal));
+      finalUrl = response.url;
+      if (options.onDownloadProgress) {
+        response = withDownloadProgress(response, options.onDownloadProgress);
+      }
     } catch (cause) {
       handle.dispose();
       const error = classifyDispatchError(cause, handle, timeout, request, external);
@@ -196,7 +237,7 @@ export async function dispatch<T>(
 
       throw new HttpError(
         `Request to ${request.url} failed with status ${response.status} ${response.statusText}`.trim(),
-        buildResponse(data, response, request, false),
+        buildResponse(data, response, request, false, finalUrl),
         request,
       );
     }
@@ -219,7 +260,7 @@ export async function dispatch<T>(
         )) as T;
       }
 
-      return buildResponse(data, response, request, true);
+      return buildResponse(data, response, request, true, finalUrl);
     } finally {
       handle.dispose();
     }

@@ -142,6 +142,17 @@ export interface RequestOptions<T = unknown> {
   schema?: StandardSchemaV1<unknown, T>;
 
   /**
+   * Reports upload progress.
+   *
+   * Setting this sends the body as a stream so the bytes can be counted, which
+   * changes the transfer encoding. See the README for runtime support.
+   */
+  onUploadProgress?: (progress: Progress) => void;
+
+  /** Reports download progress. Supported on every runtime. */
+  onDownloadProgress?: (progress: Progress) => void;
+
+  /**
    * Decides which status codes resolve instead of throwing.
    * Defaults to `status >= 200 && status < 300`.
    */
@@ -276,6 +287,29 @@ export interface RetryOptions {
 
   /** Called before each retry sleeps. Useful for logging and metrics. */
   onRetry?: (context: RetryContext) => void | Promise<void>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Progress                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** A transfer progress report. */
+export interface Progress {
+  /** Bytes transferred so far. */
+  loaded: number;
+  /** Total bytes, when the size is known up front. */
+  total?: number;
+  /** Completion from 0 to 1. Present only when `total` is known. */
+  ratio?: number;
+  /**
+   * Transfer rate estimate in bytes per second.
+   *
+   * `0` until enough time has elapsed to measure one, which on a fast local
+   * transfer can mean the whole request.
+   */
+  rate: number;
+  /** True on the final report for this transfer. */
+  done: boolean;
 }
 
 /* -------------------------------------------------------------------------- */

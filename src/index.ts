@@ -6,6 +6,8 @@
 
 export { createClient, celero } from "./client.js";
 
+export { celero as default } from "./client.js";
+
 export {
   ErrorCode,
   CircuitOpenError,
@@ -37,6 +39,7 @@ export {
 export { Deduper } from "./core/dedup.js";
 export { DEFAULT_VARY_HEADERS, requestKey } from "./core/key.js";
 export { parseNDJSON, parseSSE } from "./core/stream.js";
+export { countStream, sizeOf, withDownloadProgress } from "./core/progress.js";
 
 export {
   DEFAULT_RETRY_METHODS,
@@ -65,6 +68,7 @@ export type {
   CircuitState,
   DedupOptions,
   InferSchema,
+  Progress,
   QueryObject,
   QueryScalar,
   ServerSentEvent,
