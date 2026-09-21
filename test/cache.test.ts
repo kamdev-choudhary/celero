@@ -8,7 +8,7 @@ import {
   parseMaxAge,
   parseStaleWhileRevalidate,
 } from "../src/core/cache.js";
-import type { CacheEntry } from "../src/types.js";
+import type { CacheEntry, CacheStore } from "../src/types.js";
 import { jsonResponse, mockFetch } from "./helpers.js";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -299,6 +299,52 @@ describe("cache integration", () => {
     await api.get("/users/1");
 
     expect(store.size).toBe(1);
+  });
+
+  it("works with an async store", async () => {
+    // Mirrors the localStorage/IndexedDB store shown in docs/recipes.md.
+    const backing = new Map<string, string>();
+    const asyncStore: CacheStore = {
+      get: async (key) => {
+        const raw = backing.get(key);
+        return raw ? (JSON.parse(raw) as CacheEntry) : undefined;
+      },
+      set: async (key, entry) => void backing.set(key, JSON.stringify(entry)),
+      delete: async (key) => void backing.delete(key),
+      clear: async () => backing.clear(),
+      keys: async () => [...backing.keys()],
+    };
+
+    const fetch = mockFetch(jsonResponse({ id: 1 }));
+    const api = createClient({
+      baseURL: "https://api.test",
+      fetch,
+      responseCache: { ttl: 10_000, store: asyncStore },
+    });
+
+    await api.get("/users/1");
+    const second = await api.get("/users/1");
+
+    expect(fetch.calls).toHaveLength(1);
+    expect(second.cached).toBe(true);
+    expect(second.data).toEqual({ id: 1 });
+  });
+
+  it("reports a ConfigError when a store cannot enumerate keys", async () => {
+    const store: CacheStore = {
+      get: () => undefined,
+      set: () => undefined,
+      delete: () => undefined,
+      clear: () => undefined,
+    };
+    const fetch = mockFetch(jsonResponse({}));
+    const api = createClient({
+      baseURL: "https://api.test",
+      fetch,
+      responseCache: { ttl: 1000, store },
+    });
+
+    await expect(api.cache.invalidate("/x")).rejects.toThrow(/does not implement keys/);
   });
 
   it("does not cache an error response", async () => {
