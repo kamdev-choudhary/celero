@@ -179,7 +179,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
    * flashing empty between pages.
    */
   setOptions(options: QueryOptions<TData, TError, unknown>): void {
-    const keyChanged = hashKey(options.key) !== this.#query.hash;
+    const keyChanged = hashKey(options.queryKey) !== this.#query.hash;
     this.#options = options;
 
     if (keyChanged) {

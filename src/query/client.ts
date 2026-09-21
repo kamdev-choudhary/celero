@@ -7,6 +7,7 @@ import {
   previousPageParam,
 } from "./infinite.js";
 import { hashKey, matchesPrefix, type QueryKey } from "./keys.js";
+import { notifyManager } from "./notify.js";
 import { Mutation } from "./mutation.js";
 import { QueryObserver, type ObserverState, type QueryObserverHandle } from "./observer.js";
 import { Query } from "./query.js";
@@ -16,6 +17,7 @@ import type {
   MutationOptions,
   MutationState,
   PersistedCache,
+  QueryCacheEvent,
   QueryFilters,
   QueryOptions,
   QueryPersister,
@@ -37,6 +39,51 @@ export interface QueryClientOptions {
 
 const CACHE_VERSION = 1;
 
+const EMPTY_PAGES = { pages: [], pageParams: [] };
+
+const EMPTY_STATE: QueryState = {
+  status: "pending",
+  fetchStatus: "idle",
+  data: undefined,
+  error: undefined,
+  dataUpdatedAt: 0,
+  errorUpdatedAt: 0,
+  failureCount: 0,
+  isSuccess: false,
+  isError: false,
+  isPending: true,
+  isStale: true,
+  isFetching: false,
+  isLoading: false,
+  isRefetching: false,
+  isPlaceholder: false,
+};
+
+/**
+ * A paginated resource with its options already bound.
+ *
+ * `fetchNextPage()` and friends take no arguments: the handle remembers how to
+ * page, so call sites stay short and cannot drift out of sync with each other.
+ */
+export interface InfiniteQueryHandle<TData = unknown, TPageParam = unknown> {
+  /** All loaded pages, or `undefined` before the first fetch. */
+  readonly data: InfiniteData<TData, TPageParam> | undefined;
+  /** Loaded pages, or an empty array. */
+  readonly pages: TData[];
+  readonly hasNextPage: boolean;
+  readonly hasPreviousPage: boolean;
+  readonly isFetching: boolean;
+  /** Full query state for this resource. */
+  getState(): QueryState<InfiniteData<TData, TPageParam>>;
+  /** Loads the first page, or returns what is already loaded. */
+  fetch(): Promise<InfiniteData<TData, TPageParam>>;
+  fetchNextPage(): Promise<InfiniteData<TData, TPageParam>>;
+  fetchPreviousPage(): Promise<InfiniteData<TData, TPageParam>>;
+  /** Discards every page and reloads from the first. */
+  refetch(): Promise<InfiniteData<TData, TPageParam>>;
+  subscribe(listener: (handle: InfiniteQueryHandle<TData, TPageParam>) => void): () => void;
+}
+
 /**
  * Holds the query cache and everything that operates on it.
  *
@@ -47,7 +94,9 @@ const CACHE_VERSION = 1;
 export class QueryClient {
   readonly #queries = new Map<string, Query>();
   readonly #mutations = new Set<Mutation<never, never, never, never>>();
-  readonly #options: QueryClientOptions;
+  readonly #keyDefaults = new Map<string, Partial<QueryOptions>>();
+  readonly #cacheListeners = new Set<(event: QueryCacheEvent) => void>();
+  #options: QueryClientOptions;
   #channel: BroadcastChannel | undefined;
   #applyingBroadcast = false;
 
@@ -61,27 +110,81 @@ export class QueryClient {
   /* ---------------------------------------------------------------------- */
 
   /** Every query currently in the cache. */
-  getAll(): Array<{ key: QueryKey; state: QueryState; isActive: boolean }> {
+  getAll(): Array<{ queryKey: QueryKey; state: QueryState; isActive: boolean }> {
     return [...this.#queries.values()].map((query) => ({
-      key: query.key,
+      queryKey: query.queryKey,
       state: query.state,
       isActive: query.isActive,
     }));
   }
 
-  /** Layers client-level query defaults under the given options. */
+  /**
+   * Layers defaults under the given options: client-wide first, then any
+   * registered for a matching key prefix, then the call's own options.
+   */
   #merge<TData, TError>(
     options: QueryOptions<TData, TError, unknown>,
   ): QueryOptions<TData, TError, unknown> {
-    const defaults = this.#options.queries as
+    const clientDefaults = this.#options.queries as
       | Partial<QueryOptions<TData, TError, unknown>>
       | undefined;
-    return { ...defaults, ...options };
+    const keyDefaults = this.getQueryDefaults(options.queryKey) as
+      | Partial<QueryOptions<TData, TError, unknown>>
+      | undefined;
+
+    return { ...clientDefaults, ...keyDefaults, ...options };
+  }
+
+  /** Replaces the client-wide defaults. */
+  setDefaultOptions(options: QueryClientOptions): void {
+    this.#options = { ...this.#options, ...options };
+  }
+
+  /** The current client-wide defaults. */
+  getDefaultOptions(): QueryClientOptions {
+    return this.#options;
+  }
+
+  /**
+   * Registers defaults for every query under a key prefix.
+   *
+   * Lets one place declare "anything under `["users"]` is fresh for a minute"
+   * without repeating it at each call site.
+   */
+  setQueryDefaults(queryKey: QueryKey, options: Partial<Omit<QueryOptions, "queryKey" | "queryFn">>): void {
+    this.#keyDefaults.set(hashKey(queryKey), options as Partial<QueryOptions>);
+  }
+
+  /** The defaults that apply to a key, with the longest prefix winning. */
+  getQueryDefaults(queryKey: QueryKey): Partial<QueryOptions> | undefined {
+    let matched: Partial<QueryOptions> | undefined;
+    let matchedLength = -1;
+
+    for (const [hash, defaults] of this.#keyDefaults) {
+      const prefix = JSON.parse(hash) as QueryKey;
+      if (matchesPrefix(queryKey, prefix) && prefix.length > matchedLength) {
+        matched = defaults;
+        matchedLength = prefix.length;
+      }
+    }
+    return matched;
+  }
+
+  /** Subscribes to cache activity. The hook devtools and logging sit on. */
+  subscribe(listener: (event: QueryCacheEvent) => void): () => void {
+    this.#cacheListeners.add(listener);
+    return () => this.#cacheListeners.delete(listener);
+  }
+
+  #emit(type: QueryCacheEvent["type"], query: Query): void {
+    if (this.#cacheListeners.size === 0) return;
+    const event: QueryCacheEvent = { type, queryKey: query.queryKey, state: query.state };
+    for (const listener of this.#cacheListeners) notifyManager.schedule(() => listener(event));
   }
 
   /** Finds or creates the query for these options. */
   #resolve<TData, TError>(options: QueryOptions<TData, TError, unknown>): Query<TData, TError> {
-    const hash = hashKey(options.key);
+    const hash = hashKey(options.queryKey);
     const merged = this.#merge(options);
     const existing = this.#queries.get(hash) as Query<TData, TError> | undefined;
 
@@ -95,6 +198,8 @@ export class QueryClient {
       collected.dispose();
     });
     this.#queries.set(hash, query as Query);
+    this.#emit("added", query as Query);
+    query.subscribe(() => this.#emit("updated", query as Query));
     return query;
   }
 
@@ -107,8 +212,8 @@ export class QueryClient {
    */
   #placeholder(key: QueryKey): Query<unknown, unknown> {
     return this.#resolve<unknown, unknown>({
-      key,
-      fn: () => {
+      queryKey: key,
+      queryFn: () => {
         throw new Error(
           `No query function registered for ${hashKey(key)}. Fetch or observe this key before refetching it.`,
         );
@@ -165,7 +270,7 @@ export class QueryClient {
   async ensureQueryData<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
   ): Promise<TData> {
-    const cached = this.getQueryData<TData>(options.key);
+    const cached = this.getQueryData<TData>(options.queryKey);
     if (cached !== undefined) return cached;
     return this.fetchQuery(options);
   }
@@ -205,20 +310,20 @@ export class QueryClient {
 
   #match(filters: QueryFilters | QueryKey | undefined): Query[] {
     const normalized: QueryFilters = Array.isArray(filters)
-      ? { key: filters as QueryKey }
+      ? { queryKey: filters as QueryKey }
       : ((filters as QueryFilters | undefined) ?? {});
 
     return [...this.#queries.values()].filter((query) => {
-      if (normalized.key) {
+      if (normalized.queryKey) {
         const matches = normalized.exact
-          ? query.hash === hashKey(normalized.key)
-          : matchesPrefix(query.key, normalized.key);
+          ? query.hash === hashKey(normalized.queryKey)
+          : matchesPrefix(query.queryKey, normalized.queryKey);
         if (!matches) return false;
       }
       if (normalized.type === "active" && !query.isActive) return false;
       if (normalized.type === "inactive" && query.isActive) return false;
       if (normalized.stale !== undefined && query.isStale() !== normalized.stale) return false;
-      if (normalized.predicate && !normalized.predicate({ key: query.key, state: query.state })) {
+      if (normalized.predicate && !normalized.predicate({ queryKey: query.queryKey, state: query.state })) {
         return false;
       }
       return true;
@@ -257,7 +362,66 @@ export class QueryClient {
     for (const query of this.#match(filters)) {
       query.dispose();
       this.#queries.delete(query.hash);
+      this.#emit("removed", query);
     }
+  }
+
+  /** Reads state without fetching. */
+  getQueryState<TData = unknown, TError = unknown>(
+    queryKey: QueryKey,
+  ): QueryState<TData, TError> | undefined {
+    return this.#queries.get(hashKey(queryKey))?.state as QueryState<TData, TError> | undefined;
+  }
+
+  /** Reads every match, as `[queryKey, data]` pairs. */
+  getQueriesData<TData = unknown>(
+    filters?: QueryFilters | QueryKey,
+  ): Array<[QueryKey, TData | undefined]> {
+    return this.#match(filters).map((query) => [query.queryKey, query.state.data as TData]);
+  }
+
+  /** Writes to every match. Useful for applying one change across a list. */
+  setQueriesData<TData = unknown>(
+    filters: QueryFilters | QueryKey,
+    updater: TData | ((previous: TData | undefined) => TData),
+  ): void {
+    notifyManager.batch(() => {
+      for (const query of this.#match(filters)) {
+        (query as Query<TData>).setData(updater);
+      }
+    });
+  }
+
+  /**
+   * Returns matches to their initial state, discarding data and errors.
+   *
+   * Unlike `invalidateQueries`, which keeps showing stale data while it
+   * refreshes, this clears it — the right choice after signing out.
+   */
+  resetQueries(filters?: QueryFilters | QueryKey): void {
+    notifyManager.batch(() => {
+      for (const query of this.#match(filters)) query.reset();
+    });
+  }
+
+  /** How many matching queries are fetching. For a global loading indicator. */
+  isFetching(filters?: QueryFilters | QueryKey): number {
+    return this.#match(filters).filter((query) => query.state.fetchStatus === "fetching").length;
+  }
+
+  /** How many mutations are in flight. */
+  isMutating(): number {
+    let count = 0;
+    for (const mutation of this.#mutations) {
+      if (mutation.state.status === "pending") count += 1;
+    }
+    return count;
+  }
+
+  /** Runs mutations that were paused while offline. */
+  async resumePausedMutations(): Promise<void> {
+    const paused = [...this.#mutations].filter((mutation) => mutation.isPaused);
+    await Promise.all(paused.map((mutation) => mutation.resume().catch(() => undefined)));
   }
 
   /** Empties the cache and releases every timer. */
@@ -307,65 +471,80 @@ export class QueryClient {
   /* Infinite queries                                                        */
   /* ---------------------------------------------------------------------- */
 
-  /** Loads the first page of an infinite query. */
-  async fetchInfiniteQuery<TData = unknown, TError = unknown, TPageParam = unknown>(
+  /**
+   * Creates a handle for a paginated resource.
+   *
+   * The options are captured once, so `fetchNextPage()` takes no arguments —
+   * repeating the whole option object on every call was the clumsiest part of
+   * the earlier shape, and the easiest thing to get subtly wrong.
+   */
+  infiniteQuery<TData = unknown, TError = unknown, TPageParam = unknown>(
     options: InfiniteQueryOptions<TData, TError, TPageParam>,
-  ): Promise<InfiniteData<TData, TPageParam>> {
-    const current = () => this.getQueryData<InfiniteData<TData, TPageParam>>(options.key);
-    const existing = current();
-    if (existing && existing.pages.length > 0) return existing;
+  ): InfiniteQueryHandle<TData, TPageParam> {
+    const read = () => this.getQueryData<InfiniteData<TData, TPageParam>>(options.queryKey);
 
-    return this.#fetchPage(options, "forward", options.initialPageParam);
-  }
+    const load = async (
+      direction: "forward" | "backward",
+      param: TPageParam,
+    ): Promise<InfiniteData<TData, TPageParam>> => {
+      const query = this.#resolve<InfiniteData<TData, TPageParam>, TError>({
+        ...(options as unknown as QueryOptions<InfiniteData<TData, TPageParam>, TError, unknown>),
+        queryFn: infiniteQueryFn(options, read, direction, param) as never,
+      });
 
-  /** Loads the page after the last one, if there is one. */
-  async fetchNextPage<TData = unknown, TError = unknown, TPageParam = unknown>(
-    options: InfiniteQueryOptions<TData, TError, TPageParam>,
-  ): Promise<InfiniteData<TData, TPageParam>> {
-    const data = this.getQueryData<InfiniteData<TData, TPageParam>>(options.key);
-    const param = nextPageParam(data, options);
-    if (param === NO_MORE_PAGES) return data ?? { pages: [], pageParams: [] };
-
-    return this.#fetchPage(options, "forward", param);
-  }
-
-  /** Loads the page before the first one, if there is one. */
-  async fetchPreviousPage<TData = unknown, TError = unknown, TPageParam = unknown>(
-    options: InfiniteQueryOptions<TData, TError, TPageParam>,
-  ): Promise<InfiniteData<TData, TPageParam>> {
-    const data = this.getQueryData<InfiniteData<TData, TPageParam>>(options.key);
-    const param = previousPageParam(data, options);
-    if (param === NO_MORE_PAGES) return data ?? { pages: [], pageParams: [] };
-
-    return this.#fetchPage(options, "backward", param);
-  }
-
-  async #fetchPage<TData, TError, TPageParam>(
-    options: InfiniteQueryOptions<TData, TError, TPageParam>,
-    direction: "forward" | "backward",
-    param: TPageParam,
-  ): Promise<InfiniteData<TData, TPageParam>> {
-    const current = () => this.getQueryData<InfiniteData<TData, TPageParam>>(options.key);
-
-    const query = this.#resolve<InfiniteData<TData, TPageParam>, TError>({
-      ...(options as unknown as QueryOptions<InfiniteData<TData, TPageParam>, TError, unknown>),
-      fn: infiniteQueryFn(options, current, direction, param) as never,
-    });
-
-    // Each page is a fresh fetch, so staleness must not short-circuit it.
-    query.invalidate();
-    return query.fetch();
-  }
-
-  /** Whether more pages exist in either direction. */
-  pageInfo<TData = unknown, TError = unknown, TPageParam = unknown>(
-    options: InfiniteQueryOptions<TData, TError, TPageParam>,
-  ): { hasNextPage: boolean; hasPreviousPage: boolean } {
-    const data = this.getQueryData<InfiniteData<TData, TPageParam>>(options.key);
-    return {
-      hasNextPage: hasNextPage(data, options),
-      hasPreviousPage: hasPreviousPage(data, options),
+      // Each page is a fresh request, so staleness must not short-circuit it.
+      query.invalidate();
+      return query.fetch();
     };
+
+    const handle: InfiniteQueryHandle<TData, TPageParam> = {
+      get data() {
+        return read();
+      },
+      get pages() {
+        return read()?.pages ?? [];
+      },
+      get hasNextPage() {
+        return hasNextPage(read(), options);
+      },
+      get hasPreviousPage() {
+        return hasPreviousPage(read(), options);
+      },
+      get isFetching() {
+        return this.getState().isFetching;
+      },
+      getState: () => {
+        const query = this.#queries.get(hashKey(options.queryKey));
+        return (query?.state ?? EMPTY_STATE) as QueryState<InfiniteData<TData, TPageParam>, TError>;
+      },
+      fetch: async () => {
+        const existing = read();
+        if (existing && existing.pages.length > 0) return existing;
+        return load("forward", options.initialPageParam);
+      },
+      fetchNextPage: async () => {
+        const param = nextPageParam(read(), options);
+        if (param === NO_MORE_PAGES) return read() ?? EMPTY_PAGES;
+        return load("forward", param);
+      },
+      fetchPreviousPage: async () => {
+        const param = previousPageParam(read(), options);
+        if (param === NO_MORE_PAGES) return read() ?? EMPTY_PAGES;
+        return load("backward", param);
+      },
+      refetch: async () => {
+        this.removeQueries({ queryKey: options.queryKey, exact: true });
+        return load("forward", options.initialPageParam);
+      },
+      subscribe: (listener) => {
+        const query = this.#resolve<InfiniteData<TData, TPageParam>, TError>(
+          options as unknown as QueryOptions<InfiniteData<TData, TPageParam>, TError, unknown>,
+        );
+        return query.subscribe(() => listener(handle));
+      },
+    };
+
+    return handle;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -380,7 +559,7 @@ export class QueryClient {
       entries: [...this.#queries.values()]
         .filter((query) => query.state.status === "success" && query.state.data !== undefined)
         .map((query) => ({
-          key: query.key,
+          queryKey: query.queryKey,
           data: query.state.data,
           dataUpdatedAt: query.state.dataUpdatedAt,
         })),
@@ -401,7 +580,7 @@ export class QueryClient {
     for (const entry of cache.entries) {
       if (now - entry.dataUpdatedAt > maxAge) continue;
 
-      this.#placeholder(entry.key).setData(entry.data, entry.dataUpdatedAt);
+      this.#placeholder(entry.queryKey).setData(entry.data, entry.dataUpdatedAt);
     }
   }
 

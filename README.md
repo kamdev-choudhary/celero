@@ -52,6 +52,7 @@ const { data } = await api.get<User>("/users/123");
 - [Transforms](#transforms)
 - [Testing](#testing)
 - [Runtime support](#runtime-support)
+- [Query layer](#query-layer)
 - [API reference](#api-reference)
 - [Design notes and limitations](#design-notes-and-limitations)
 
@@ -1106,12 +1107,63 @@ await api.get("/cached", {
 
 ---
 
+## Query layer
+
+A framework-agnostic data layer ships as a separate entry point, so it costs
+nothing unless you import it:
+
+```ts
+import { createClient } from "celero";
+import { QueryClient } from "celero/query";
+
+const api = createClient({ baseURL: "https://api.example.com" });
+const qc = new QueryClient();
+
+const user = await qc.fetchQuery({
+  queryKey: ["users", 1],
+  queryFn: ({ signal }) =>
+    api.get("/users/:id", { pathParams: { id: 1 }, signal }).then((r) => r.data),
+  staleTime: 30_000,
+});
+```
+
+It covers request caching, deduplication, stale-while-revalidate, background
+refetch, invalidation, optimistic updates, mutations, pagination, infinite
+queries, prefetching, offline persistence, cross-tab sync, cancellation and
+garbage collection.
+
+**Two caches, two jobs.** Celero's transport cache answers *"have I fetched
+this URL recently"* and understands `ETag` and `Cache-Control`. The query layer
+answers *"what does the UI know, and who is watching it"*. They compose, and
+neither requires the other.
+
+```ts
+// Optimistic update with exact rollback
+const toggle = qc.mutation({
+  mutationFn: (done) => api.put(`/todos/${id}`, { done }).then((r) => r.data),
+  onMutate: (done) => {
+    qc.cancelQueries(["todos", id]);
+    const previous = qc.getQueryData(["todos", id]);
+    qc.setQueryData(["todos", id], { id, done });
+    return { previous };
+  },
+  onError: (_e, _v, ctx) => qc.setQueryData(["todos", id], ctx.previous),
+  onSettled: () => qc.invalidateQueries({ queryKey: ["todos", id] }),
+});
+```
+
+Framework bindings are not included — `qc.observe()` is the seam a React hook
+sits on. Full guide: [`docs/query.md`](docs/query.md).
+
+---
+
 ## API reference
 
 Detailed references live in [`docs/`](docs/):
 
 - [`docs/api.md`](docs/api.md) — every option, method and type
 - [`docs/recipes.md`](docs/recipes.md) — auth, pagination, uploads, concurrency, edge
+- [`docs/query.md`](docs/query.md) — the query layer: caching, mutations, pagination, persistence
 - [`docs/SPEC.md`](docs/SPEC.md) — the original product specification
 
 ### Exports at a glance
@@ -1174,9 +1226,10 @@ Things worth knowing before you adopt it:
   Workers and Chromium over HTTP/2, but not on Safari or Firefox. Download
   progress works everywhere. See
   [Upload and download progress](#upload-and-download-progress).
-- **Caching is transport-level, not a data layer.** There are no React hooks,
-  no refetch on window focus and no cross-component invalidation. Pair it with
-  TanStack Query or SWR if you want those.
+- **Core caching is transport-level.** For UI-level concerns — observers,
+  window-focus refetch, mutations, optimistic updates — use
+  [`celero/query`](docs/query.md). It has no framework bindings yet, so a React
+  hook is still yours to write (on top of `qc.observe`).
 - **The cache is per-process.** The default store is in-memory and is not
   shared between server instances. Supply your own `CacheStore` for that.
 - **Mutations do not invalidate the cache automatically.** Call

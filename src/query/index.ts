@@ -8,7 +8,11 @@
  * @packageDocumentation
  */
 
-export { QueryClient, type QueryClientOptions } from "./client.js";
+export {
+  QueryClient,
+  type QueryClientOptions,
+  type InfiniteQueryHandle,
+} from "./client.js";
 export { Query } from "./query.js";
 export { Mutation } from "./mutation.js";
 export { QueryObserver, type ObserverState, type QueryObserverHandle } from "./observer.js";
@@ -18,6 +22,7 @@ export { focusManager, onlineManager, isFocused, isOnline } from "./focus.js";
 export { storagePersister, type SyncStorage } from "./persist.js";
 
 export {
+  NO_MORE_PAGES,
   addPage,
   hasNextPage,
   hasPreviousPage,

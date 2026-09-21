@@ -14,8 +14,8 @@ describe("query layer over the celero client", () => {
 
     const load = () =>
       qc.fetchQuery({
-        key: ["users", 1],
-        fn: ({ signal }) => api.get("/users/:id", { pathParams: { id: 1 }, signal }).then((r) => r.data),
+        queryKey: ["users", 1],
+        queryFn: ({ signal }) => api.get("/users/:id", { pathParams: { id: 1 }, signal }).then((r) => r.data),
         staleTime: 10_000,
       });
 
@@ -41,8 +41,8 @@ describe("query layer over the celero client", () => {
     const qc = new QueryClient();
 
     const pending = qc.fetchQuery({
-      key: ["slow"],
-      fn: ({ signal }) => api.get("/slow", { signal }).then((r) => r.data),
+      queryKey: ["slow"],
+      queryFn: ({ signal }) => api.get("/slow", { signal }).then((r) => r.data),
       retry: false,
     });
     pending.catch(() => undefined);
@@ -68,8 +68,8 @@ describe("query layer over the celero client", () => {
     const qc = new QueryClient();
 
     const data = await qc.fetchQuery({
-      key: ["x"],
-      fn: ({ signal }) => api.get("/x", { signal }).then((r) => r.data),
+      queryKey: ["x"],
+      queryFn: ({ signal }) => api.get("/x", { signal }).then((r) => r.data),
       retry: false, // the transport already retried
     });
 
@@ -86,28 +86,28 @@ describe("query layer over the celero client", () => {
     const api = createClient({ baseURL: "https://api.test", fetch });
     const qc = new QueryClient();
 
-    const key = ["todo", 1];
+    const queryKey = ["todo", 1];
     await qc.fetchQuery({
-      key,
-      fn: ({ signal }) => api.get("/todos/1", { signal }).then((r) => r.data),
+      queryKey,
+      queryFn: ({ signal }) => api.get("/todos/1", { signal }).then((r) => r.data),
       staleTime: 10_000,
     });
-    expect(qc.getQueryData(key)).toEqual({ id: 1, title: "old" });
+    expect(qc.getQueryData(queryKey)).toEqual({ id: 1, title: "old" });
 
     const update = qc.mutation<unknown, Error, string, { previous: unknown }>({
-      fn: (title) => api.put("/todos/1", { title }).then((r) => r.data),
+      mutationFn: (title) => api.put("/todos/1", { title }).then((r) => r.data),
       onMutate: (title) => {
-        const previous = qc.getQueryData(key);
-        qc.setQueryData(key, { id: 1, title });
+        const previous = qc.getQueryData(queryKey);
+        qc.setQueryData(queryKey, { id: 1, title });
         return { previous };
       },
-      onError: (_e, _v, ctx) => qc.setQueryData(key, ctx!.previous),
+      onError: (_e, _v, ctx) => qc.setQueryData(queryKey, ctx!.previous),
     });
 
     const pending = update.mutate("new");
-    expect(qc.getQueryData(key)).toEqual({ id: 1, title: "new" }); // instant
+    expect(qc.getQueryData(queryKey)).toEqual({ id: 1, title: "new" }); // instant
     await pending;
-    expect(qc.getQueryData(key)).toEqual({ id: 1, title: "new" });
+    expect(qc.getQueryData(queryKey)).toEqual({ id: 1, title: "new" });
   });
 
   it("paginates a cursor API", async () => {
@@ -119,8 +119,8 @@ describe("query layer over the celero client", () => {
     const qc = new QueryClient();
 
     const options = {
-      key: ["feed"],
-      fn: ({ pageParam, signal }: { pageParam: unknown; signal: AbortSignal }) =>
+      queryKey: ["feed"],
+      queryFn: ({ pageParam, signal }: { pageParam: unknown; signal: AbortSignal }) =>
         api
           .get<{ items: string[]; next: string | null }>("/feed", {
             params: { cursor: pageParam as string | undefined },
@@ -131,11 +131,12 @@ describe("query layer over the celero client", () => {
       getNextPageParam: (last: { next: string | null }) => last.next,
     };
 
-    await qc.fetchInfiniteQuery(options);
-    const data = await qc.fetchNextPage(options);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    const data = await feed.fetchNextPage();
 
-    expect(data.pages.flatMap((p) => p.items)).toEqual(["a", "b", "c", "d"]);
-    expect(qc.pageInfo(options).hasNextPage).toBe(false);
+    expect(data.pages.flatMap((page) => page.items)).toEqual(["a", "b", "c", "d"]);
+    expect(feed.hasNextPage).toBe(false);
     // The cursor made it into the second request.
     expect(fetch.calls[1]!.url).toContain("cursor=c1");
   });
@@ -152,8 +153,8 @@ describe("query layer over the celero client", () => {
     const seen: unknown[] = [];
     qc.observe(
       {
-        key: ["counter"],
-        fn: ({ signal }) => api.get("/counter", { signal }).then((r) => r.data),
+        queryKey: ["counter"],
+        queryFn: ({ signal }) => api.get("/counter", { signal }).then((r) => r.data),
         staleTime: 10_000,
       },
       (state) => seen.push(state.data),
@@ -161,7 +162,7 @@ describe("query layer over the celero client", () => {
     await tick();
 
     const bump = qc.mutation({
-      fn: () => api.post("/counter/bump").then((r) => r.data),
+      mutationFn: () => api.post("/counter/bump").then((r) => r.data),
       onSettled: () => qc.invalidateQueries(["counter"]),
     });
     await bump.mutate(undefined);

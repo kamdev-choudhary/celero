@@ -32,8 +32,8 @@ describe("fetching and caching", () => {
     const fn = vi.fn(async () => ({ id: 1 }));
     const qc = new QueryClient();
 
-    const first = await qc.fetchQuery({ key: ["u", 1], fn, staleTime: 1000 });
-    const second = await qc.fetchQuery({ key: ["u", 1], fn, staleTime: 1000 });
+    const first = await qc.fetchQuery({ queryKey: ["u", 1], queryFn: fn, staleTime: 1000 });
+    const second = await qc.fetchQuery({ queryKey: ["u", 1], queryFn: fn, staleTime: 1000 });
 
     expect(fn).toHaveBeenCalledTimes(1);
     expect(second).toEqual(first);
@@ -43,9 +43,9 @@ describe("fetching and caching", () => {
     const fn = vi.fn(async () => ({ n: Math.random() }));
     const qc = new QueryClient();
 
-    await qc.fetchQuery({ key: ["u"], fn, staleTime: 1 });
+    await qc.fetchQuery({ queryKey: ["u"], queryFn: fn, staleTime: 1 });
     await tick(10);
-    await qc.fetchQuery({ key: ["u"], fn, staleTime: 1 });
+    await qc.fetchQuery({ queryKey: ["u"], queryFn: fn, staleTime: 1 });
 
     expect(fn).toHaveBeenCalledTimes(2);
   });
@@ -56,9 +56,9 @@ describe("fetching and caching", () => {
     const qc = new QueryClient();
 
     const all = Promise.all([
-      qc.fetchQuery({ key: ["u"], fn }),
-      qc.fetchQuery({ key: ["u"], fn }),
-      qc.fetchQuery({ key: ["u"], fn }),
+      qc.fetchQuery({ queryKey: ["u"], queryFn: fn }),
+      qc.fetchQuery({ queryKey: ["u"], queryFn: fn }),
+      qc.fetchQuery({ queryKey: ["u"], queryFn: fn }),
     ]);
     resolve(42);
 
@@ -71,14 +71,14 @@ describe("fetching and caching", () => {
     const qc = new QueryClient();
     qc.setQueryData(["u"], "cached");
 
-    expect(await qc.ensureQueryData({ key: ["u"], fn })).toBe("cached");
+    expect(await qc.ensureQueryData({ queryKey: ["u"], queryFn: fn })).toBe("cached");
     expect(fn).not.toHaveBeenCalled();
   });
 
   it("prefetch warms the cache and swallows errors", async () => {
     const qc = new QueryClient();
-    await qc.prefetchQuery({ key: ["boom"], fn: async () => { throw new Error("nope"); }, retry: false });
-    await qc.prefetchQuery({ key: ["ok"], fn: async () => 1, staleTime: 1000 });
+    await qc.prefetchQuery({ queryKey: ["boom"], queryFn: async () => { throw new Error("nope"); }, retry: false });
+    await qc.prefetchQuery({ queryKey: ["ok"], queryFn: async () => 1, staleTime: 1000 });
 
     expect(qc.getQueryData(["ok"])).toBe(1);
   });
@@ -88,8 +88,8 @@ describe("fetching and caching", () => {
     const qc = new QueryClient();
 
     const data = await qc.fetchQuery({
-      key: ["flaky"],
-      fn: async () => {
+      queryKey: ["flaky"],
+      queryFn: async () => {
         attempts += 1;
         if (attempts < 3) throw new Error("flaky");
         return "ok";
@@ -108,8 +108,8 @@ describe("fetching and caching", () => {
 
     await expect(
       qc.fetchQuery({
-        key: ["x"],
-        fn: async () => { attempts += 1; throw new Error("nope"); },
+        queryKey: ["x"],
+        queryFn: async () => { attempts += 1; throw new Error("nope"); },
         retry: false,
       }),
     ).rejects.toThrow("nope");
@@ -136,39 +136,39 @@ describe("setQueryData and invalidation", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    await qc.fetchQuery({ key: ["users", 1], fn, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["users", 2], fn, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["posts", 1], fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 1], queryFn: fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 2], queryFn: fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["posts", 1], queryFn: fn, staleTime: 10_000 });
     fn.mockClear();
 
     await qc.invalidateQueries(["users"]);
 
     // Nothing is observing them, so they are marked stale rather than refetched.
-    await qc.fetchQuery({ key: ["users", 1], fn, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["posts", 1], fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 1], queryFn: fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["posts", 1], queryFn: fn, staleTime: 10_000 });
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("supports exact invalidation", async () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
-    await qc.fetchQuery({ key: ["users", 1], fn, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["users", 2], fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 1], queryFn: fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 2], queryFn: fn, staleTime: 10_000 });
 
-    await qc.invalidateQueries({ key: ["users", 1], exact: true });
+    await qc.invalidateQueries({ queryKey: ["users", 1], exact: true });
     fn.mockClear();
 
-    await qc.fetchQuery({ key: ["users", 1], fn, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["users", 2], fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 1], queryFn: fn, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["users", 2], queryFn: fn, staleTime: 10_000 });
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("filters by predicate and staleness", async () => {
     const qc = new QueryClient();
-    await qc.fetchQuery({ key: ["a"], fn: async () => 1, staleTime: 10_000 });
-    await qc.fetchQuery({ key: ["b"], fn: async () => 2, staleTime: 0 });
+    await qc.fetchQuery({ queryKey: ["a"], queryFn: async () => 1, staleTime: 10_000 });
+    await qc.fetchQuery({ queryKey: ["b"], queryFn: async () => 2, staleTime: 0 });
 
-    qc.removeQueries({ predicate: ({ key }) => key[0] === "a" });
+    qc.removeQueries({ predicate: ({ queryKey }) => queryKey[0] === "a" });
 
     expect(qc.getQueryData(["a"])).toBeUndefined();
     expect(qc.getQueryData(["b"])).toBe(2);
@@ -176,7 +176,7 @@ describe("setQueryData and invalidation", () => {
 
   it("removes and clears", async () => {
     const qc = new QueryClient();
-    await qc.fetchQuery({ key: ["a"], fn: async () => 1 });
+    await qc.fetchQuery({ queryKey: ["a"], queryFn: async () => 1 });
     expect(qc.size).toBe(1);
 
     qc.clear();
@@ -190,8 +190,8 @@ describe("cancellation", () => {
     const qc = new QueryClient();
 
     const pending = qc.fetchQuery({
-      key: ["slow"],
-      fn: ({ signal }) =>
+      queryKey: ["slow"],
+      queryFn: ({ signal }) =>
         new Promise((_, reject) => {
           observed = signal;
           signal.addEventListener("abort", () => reject(new Error("aborted")));
@@ -219,7 +219,7 @@ describe("cancellation", () => {
 describe("garbage collection", () => {
   it("collects an unobserved query after gcTime", async () => {
     const qc = new QueryClient();
-    const handle = qc.observe({ key: ["gc"], fn: async () => 1, gcTime: 10 }, () => {});
+    const handle = qc.observe({ queryKey: ["gc"], queryFn: async () => 1, gcTime: 10 }, () => {});
     await tick();
 
     expect(qc.size).toBe(1);
@@ -231,8 +231,8 @@ describe("garbage collection", () => {
 
   it("does not collect while still observed", async () => {
     const qc = new QueryClient();
-    const a = qc.observe({ key: ["gc"], fn: async () => 1, gcTime: 10 }, () => {});
-    const b = qc.observe({ key: ["gc"], fn: async () => 1, gcTime: 10 }, () => {});
+    const a = qc.observe({ queryKey: ["gc"], queryFn: async () => 1, gcTime: 10 }, () => {});
+    const b = qc.observe({ queryKey: ["gc"], queryFn: async () => 1, gcTime: 10 }, () => {});
     await tick();
 
     a.unsubscribe();
@@ -250,7 +250,7 @@ describe("observers", () => {
     const states: string[] = [];
     const qc = new QueryClient();
 
-    qc.observe({ key: ["u"], fn: async () => "data" }, (state) => {
+    qc.observe({ queryKey: ["u"], queryFn: async () => "data" }, (state) => {
       states.push(`${state.status}:${state.fetchStatus}`);
     });
     await tick();
@@ -262,7 +262,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => Math.random());
     const qc = new QueryClient();
 
-    qc.observe({ key: ["live"], fn, staleTime: 10_000 }, () => {});
+    qc.observe({ queryKey: ["live"], queryFn: fn, staleTime: 10_000 }, () => {});
     await tick();
     expect(fn).toHaveBeenCalledTimes(1);
 
@@ -275,14 +275,14 @@ describe("observers", () => {
     const seen: Array<unknown> = [];
 
     const handle = qc.observe<{ page: number }>(
-      { key: ["page", 1], fn: async () => ({ page: 1 }), keepPreviousData: true },
+      { queryKey: ["page", 1], queryFn: async () => ({ page: 1 }), keepPreviousData: true },
       (state) => seen.push(state.data),
     );
     await tick();
 
     handle.setOptions({
-      key: ["page", 2],
-      fn: async () => ({ page: 2 }),
+      queryKey: ["page", 2],
+      queryFn: async () => ({ page: 2 }),
       keepPreviousData: true,
     });
 
@@ -295,7 +295,7 @@ describe("observers", () => {
   it("shows placeholderData before the first load", async () => {
     const qc = new QueryClient();
     const handle = qc.observe(
-      { key: ["p"], fn: async () => "real", placeholderData: "placeholder" },
+      { queryKey: ["p"], queryFn: async () => "real", placeholderData: "placeholder" },
       () => {},
     );
 
@@ -311,8 +311,8 @@ describe("observers", () => {
     const qc = new QueryClient();
     const handle = qc.observe(
       {
-        key: ["s"],
-        fn: async () => ({ items: [1, 2, 3] }),
+        queryKey: ["s"],
+        queryFn: async () => ({ items: [1, 2, 3] }),
         select: (data) => (data as { items: number[] }).items.length,
       },
       () => {},
@@ -326,7 +326,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    qc.observe({ key: ["off"], fn, enabled: false }, () => {});
+    qc.observe({ queryKey: ["off"], queryFn: fn, enabled: false }, () => {});
     await tick();
 
     expect(fn).not.toHaveBeenCalled();
@@ -336,7 +336,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    qc.observe({ key: ["focus"], fn, staleTime: 0 }, () => {});
+    qc.observe({ queryKey: ["focus"], queryFn: fn, staleTime: 0 }, () => {});
     await tick();
     expect(fn).toHaveBeenCalledTimes(1);
 
@@ -351,7 +351,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    qc.observe({ key: ["net"], fn, staleTime: 0 }, () => {});
+    qc.observe({ queryKey: ["net"], queryFn: fn, staleTime: 0 }, () => {});
     await tick();
     fn.mockClear();
 
@@ -366,7 +366,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    const handle = qc.observe({ key: ["poll"], fn, refetchInterval: 10 }, () => {});
+    const handle = qc.observe({ queryKey: ["poll"], queryFn: fn, refetchInterval: 10 }, () => {});
     await tick(35);
     handle.unsubscribe();
 
@@ -377,7 +377,7 @@ describe("observers", () => {
     const fn = vi.fn(async () => 1);
     const qc = new QueryClient();
 
-    const handle = qc.observe({ key: ["poll"], fn, refetchInterval: 10 }, () => {});
+    const handle = qc.observe({ queryKey: ["poll"], queryFn: fn, refetchInterval: 10 }, () => {});
     await tick(15);
     handle.unsubscribe();
     const afterUnsubscribe = fn.mock.calls.length;

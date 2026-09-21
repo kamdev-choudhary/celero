@@ -95,7 +95,7 @@ export function infiniteQueryFn<TData, TPageParam>(
   param: TPageParam,
 ): (context: QueryFunctionContext<TPageParam>) => Promise<InfiniteData<TData, TPageParam>> {
   return async (context) => {
-    const page = (await options.fn({ ...context, pageParam: param, direction })) as TData;
+    const page = (await options.queryFn({ ...context, pageParam: param, direction })) as TData;
     return addPage(current(), page, param, direction, options.maxPages);
   };
 }

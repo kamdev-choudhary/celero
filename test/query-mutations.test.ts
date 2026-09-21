@@ -11,7 +11,7 @@ describe("mutations", () => {
     const states: string[] = [];
 
     const m = qc.mutation<{ id: number }, Error, { name: string }>({
-      fn: async (vars) => ({ id: 1, ...vars }) as never,
+      mutationFn: async (vars) => ({ id: 1, ...vars }) as never,
     });
     m.subscribe((state) => states.push(state.status));
 
@@ -26,7 +26,7 @@ describe("mutations", () => {
     let attempts = 0;
     const qc = new QueryClient();
     const m = qc.mutation({
-      fn: async () => { attempts += 1; throw new Error("boom"); },
+      mutationFn: async () => { attempts += 1; throw new Error("boom"); },
     });
 
     await expect(m.mutate(undefined)).rejects.toThrow("boom");
@@ -37,7 +37,7 @@ describe("mutations", () => {
     let attempts = 0;
     const qc = new QueryClient();
     const m = qc.mutation({
-      fn: async () => {
+      mutationFn: async () => {
         attempts += 1;
         if (attempts < 3) throw new Error("flaky");
         return "ok";
@@ -54,7 +54,7 @@ describe("mutations", () => {
     const order: string[] = [];
     const qc = new QueryClient();
     const m = qc.mutation({
-      fn: async () => "data",
+      mutationFn: async () => "data",
       onMutate: () => { order.push("onMutate"); return { ctx: 1 }; },
       onSuccess: () => { order.push("onSuccess"); },
       onSettled: () => { order.push("onSettled"); },
@@ -68,7 +68,7 @@ describe("mutations", () => {
     let received: unknown;
     const qc = new QueryClient();
     const m = qc.mutation({
-      fn: async () => { throw new Error("nope"); },
+      mutationFn: async () => { throw new Error("nope"); },
       onMutate: () => ({ snapshot: "previous" }),
       onError: (_e, _v, context) => { received = context; },
     });
@@ -80,7 +80,7 @@ describe("mutations", () => {
   it("can be cancelled", async () => {
     const qc = new QueryClient();
     const m = qc.mutation({
-      fn: (_vars, { signal }) =>
+      mutationFn: (_vars, { signal }) =>
         new Promise((_, reject) => {
           signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
@@ -94,7 +94,7 @@ describe("mutations", () => {
 
   it("resets to idle", async () => {
     const qc = new QueryClient();
-    const m = qc.mutation({ fn: async () => "x" });
+    const m = qc.mutation({ mutationFn: async () => "x" });
     await m.mutate(undefined);
 
     m.reset();
@@ -109,7 +109,7 @@ describe("optimistic updates", () => {
     qc.setQueryData(["todo", 1], { id: 1, done: false });
 
     const m = qc.mutation<{ id: number; done: boolean }, Error, boolean, { previous: unknown }>({
-      fn: async (done) => {
+      mutationFn: async (done) => {
         await tick();
         return { id: 1, done };
       },
@@ -136,7 +136,7 @@ describe("optimistic updates", () => {
     qc.setQueryData(["todo", 1], { id: 1, done: false });
 
     const m = qc.mutation<unknown, Error, boolean, { previous: unknown }>({
-      fn: async () => { await tick(); throw new Error("server said no"); },
+      mutationFn: async () => { await tick(); throw new Error("server said no"); },
       onMutate: (done) => {
         const previous = qc.getQueryData(["todo", 1]);
         qc.setQueryData(["todo", 1], { id: 1, done });
@@ -158,12 +158,12 @@ describe("optimistic updates", () => {
     const fn = vi.fn(async () => ({ id: 1, done: true, from: "server" }));
     const qc = new QueryClient();
 
-    qc.observe({ key: ["todo", 1], fn, staleTime: 10_000 }, () => {});
+    qc.observe({ queryKey: ["todo", 1], queryFn: fn, staleTime: 10_000 }, () => {});
     await tick();
     fn.mockClear();
 
     const m = qc.mutation({
-      fn: async () => ({ ok: true }),
+      mutationFn: async () => ({ ok: true }),
       onSettled: () => qc.invalidateQueries(["todo", 1]),
     });
     await m.mutate(undefined);
@@ -179,15 +179,15 @@ describe("infinite queries", () => {
   };
 
   const options = {
-    key: ["feed"],
-    fn: pageFn,
+    queryKey: ["feed"],
+    queryFn: pageFn,
     initialPageParam: 0,
     getNextPageParam: (last: { nextCursor: number | null }) => last.nextCursor,
   };
 
   it("loads the first page", async () => {
     const qc = new QueryClient();
-    const data = await qc.fetchInfiniteQuery(options);
+    const data = await qc.infiniteQuery(options).fetch();
 
     expect(data.pages).toHaveLength(1);
     expect(data.pages[0]!.items).toEqual([0, 1]);
@@ -195,46 +195,49 @@ describe("infinite queries", () => {
 
   it("appends pages", async () => {
     const qc = new QueryClient();
-    await qc.fetchInfiniteQuery(options);
-    await qc.fetchNextPage(options);
-    const data = await qc.fetchNextPage(options);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    await feed.fetchNextPage();
+    const data = await feed.fetchNextPage();
 
     expect(data.pages).toHaveLength(3);
-    expect(data.pages.flatMap((p) => p.items)).toEqual([0, 1, 10, 11, 20, 21]);
+    expect(data.pages.flatMap((page) => page.items)).toEqual([0, 1, 10, 11, 20, 21]);
     expect(data.pageParams).toEqual([0, 1, 2]);
   });
 
   it("reports when pages run out", async () => {
     const qc = new QueryClient();
-    await qc.fetchInfiniteQuery(options);
-    expect(qc.pageInfo(options).hasNextPage).toBe(true);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    expect(feed.hasNextPage).toBe(true);
 
-    await qc.fetchNextPage(options);
-    await qc.fetchNextPage(options);
+    await feed.fetchNextPage();
+    await feed.fetchNextPage();
 
-    expect(qc.pageInfo(options).hasNextPage).toBe(false);
+    expect(feed.hasNextPage).toBe(false);
   });
 
   it("stops fetching past the end", async () => {
     const qc = new QueryClient();
-    await qc.fetchInfiniteQuery(options);
-    await qc.fetchNextPage(options);
-    await qc.fetchNextPage(options);
-    const data = await qc.fetchNextPage(options);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    await feed.fetchNextPage();
+    await feed.fetchNextPage();
+    const data = await feed.fetchNextPage();
 
     expect(data.pages).toHaveLength(3);
   });
 
   it("caps retained pages with maxPages", async () => {
     const qc = new QueryClient();
-    const capped = { ...options, maxPages: 2 };
+    const feed = qc.infiniteQuery({ ...options, maxPages: 2 });
 
-    await qc.fetchInfiniteQuery(capped);
-    await qc.fetchNextPage(capped);
-    const data = await qc.fetchNextPage(capped);
+    await feed.fetch();
+    await feed.fetchNextPage();
+    const data = await feed.fetchNextPage();
 
     expect(data.pages).toHaveLength(2);
-    expect(data.pages.flatMap((p) => p.items)).toEqual([10, 11, 20, 21]);
+    expect(data.pages.flatMap((page) => page.items)).toEqual([10, 11, 20, 21]);
   });
 });
 
@@ -251,7 +254,7 @@ describe("persistence", () => {
 
   it("round-trips through dehydrate and hydrate", async () => {
     const source = new QueryClient();
-    await source.fetchQuery({ key: ["u", 1], fn: async () => ({ name: "Ada" }), staleTime: 10_000 });
+    await source.fetchQuery({ queryKey: ["u", 1], queryFn: async () => ({ name: "Ada" }), staleTime: 10_000 });
 
     const restored = new QueryClient();
     restored.hydrate(source.dehydrate());
@@ -264,7 +267,7 @@ describe("persistence", () => {
     const persister = storagePersister(storage);
 
     const source = new QueryClient({ persister });
-    await source.fetchQuery({ key: ["cfg"], fn: async () => ({ theme: "dark" }), staleTime: 10_000 });
+    await source.fetchQuery({ queryKey: ["cfg"], queryFn: async () => ({ theme: "dark" }), staleTime: 10_000 });
     await source.persist();
 
     expect(Object.keys(storage.dump)).toHaveLength(1);
@@ -277,7 +280,7 @@ describe("persistence", () => {
 
   it("drops entries older than maxAge", async () => {
     const source = new QueryClient();
-    await source.fetchQuery({ key: ["old"], fn: async () => 1, staleTime: 10_000 });
+    await source.fetchQuery({ queryKey: ["old"], queryFn: async () => 1, staleTime: 10_000 });
 
     const cache = source.dehydrate();
     cache.entries[0]!.dataUpdatedAt = Date.now() - 60_000;
@@ -290,7 +293,7 @@ describe("persistence", () => {
 
   it("ignores a cache written by a different version", () => {
     const qc = new QueryClient();
-    qc.hydrate({ version: 999, savedAt: Date.now(), entries: [{ key: ["x"], data: 1, dataUpdatedAt: Date.now() }] });
+    qc.hydrate({ version: 999, savedAt: Date.now(), entries: [{ queryKey: ["x"], data: 1, dataUpdatedAt: Date.now() }] });
 
     expect(qc.getQueryData(["x"])).toBeUndefined();
   });
@@ -302,7 +305,7 @@ describe("persistence", () => {
       removeItem: () => { throw new Error("blocked"); },
     };
     const qc = new QueryClient({ persister: storagePersister(hostile) });
-    await qc.fetchQuery({ key: ["a"], fn: async () => 1, staleTime: 1000 });
+    await qc.fetchQuery({ queryKey: ["a"], queryFn: async () => 1, staleTime: 1000 });
 
     // Private mode and exceeded quotas must not take the app down.
     await expect(qc.persist()).resolves.toBeUndefined();
@@ -311,12 +314,12 @@ describe("persistence", () => {
 
   it("only persists successful queries", async () => {
     const qc = new QueryClient();
-    await qc.fetchQuery({ key: ["ok"], fn: async () => 1, staleTime: 1000 });
-    await qc.fetchQuery({ key: ["bad"], fn: async () => { throw new Error("x"); }, retry: false })
+    await qc.fetchQuery({ queryKey: ["ok"], queryFn: async () => 1, staleTime: 1000 });
+    await qc.fetchQuery({ queryKey: ["bad"], queryFn: async () => { throw new Error("x"); }, retry: false })
       .catch(() => undefined);
 
     const cache = qc.dehydrate();
-    expect(cache.entries.map((e) => e.key[0])).toEqual(["ok"]);
+    expect(cache.entries.map((e) => e.queryKey[0])).toEqual(["ok"]);
   });
 });
 
@@ -327,8 +330,8 @@ describe("pagination edge cases", () => {
     const calls: unknown[] = [];
 
     const options = {
-      key: ["cursor-feed"],
-      fn: async ({ pageParam }: { pageParam: unknown }) => {
+      queryKey: ["cursor-feed"],
+      queryFn: async ({ pageParam }: { pageParam: unknown }) => {
         calls.push(pageParam);
         return pageParam === undefined
           ? { items: [1, 2], next: "p2" }
@@ -338,46 +341,49 @@ describe("pagination edge cases", () => {
       getNextPageParam: (last: { next: string | null }) => last.next,
     };
 
-    const first = await qc.fetchInfiniteQuery(options);
+    const feed = qc.infiniteQuery(options);
+    const first = await feed.fetch();
     expect(first.pages).toHaveLength(1);
 
-    const second = await qc.fetchNextPage(options);
-    expect(second.pages.flatMap((p) => p.items)).toEqual([1, 2, 3, 4]);
+    const second = await feed.fetchNextPage();
+    expect(second.pages.flatMap((page) => page.items)).toEqual([1, 2, 3, 4]);
     expect(calls).toEqual([undefined, "p2"]);
-    expect(qc.pageInfo(options).hasNextPage).toBe(false);
+    expect(feed.hasNextPage).toBe(false);
   });
 
   it("treats a null cursor as a real page too", async () => {
     const qc = new QueryClient();
     const options = {
-      key: ["null-cursor"],
-      fn: async ({ pageParam }: { pageParam: unknown }) =>
+      queryKey: ["null-cursor"],
+      queryFn: async ({ pageParam }: { pageParam: unknown }) =>
         pageParam === null ? { items: ["a"], next: 2 } : { items: ["b"], next: null },
       initialPageParam: null as number | null,
       getNextPageParam: (last: { next: number | null }) => last.next,
     };
 
-    await qc.fetchInfiniteQuery(options);
-    const data = await qc.fetchNextPage(options);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    const data = await feed.fetchNextPage();
 
-    expect(data.pages.flatMap((p) => p.items)).toEqual(["a", "b"]);
+    expect(data.pages.flatMap((page) => page.items)).toEqual(["a", "b"]);
   });
 
   it("supports bidirectional paging", async () => {
     const qc = new QueryClient();
     const options = {
-      key: ["bidi"],
-      fn: async ({ pageParam }: { pageParam: unknown }) => ({ page: pageParam as number }),
+      queryKey: ["bidi"],
+      queryFn: async ({ pageParam }: { pageParam: unknown }) => ({ page: pageParam as number }),
       initialPageParam: 5,
       getNextPageParam: (last: { page: number }) => (last.page < 7 ? last.page + 1 : null),
       getPreviousPageParam: (first: { page: number }) => (first.page > 3 ? first.page - 1 : null),
     };
 
-    await qc.fetchInfiniteQuery(options);
-    await qc.fetchNextPage(options);
-    const data = await qc.fetchPreviousPage(options);
+    const feed = qc.infiniteQuery(options);
+    await feed.fetch();
+    await feed.fetchNextPage();
+    const data = await feed.fetchPreviousPage();
 
-    expect(data.pages.map((p) => p.page)).toEqual([4, 5, 6]);
-    expect(qc.pageInfo(options).hasPreviousPage).toBe(true);
+    expect(data.pages.map((page) => page.page)).toEqual([4, 5, 6]);
+    expect(feed.hasPreviousPage).toBe(true);
   });
 });

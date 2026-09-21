@@ -74,7 +74,7 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
 
     try {
       const data = await withRetry<TData, TError>(
-        () => this.#options.fn(variables, { signal: controller.signal }),
+        () => this.#options.mutationFn(variables, { signal: controller.signal }),
         this.#options,
         // Writes are not safe to replay, so they do not retry by default.
         0,

@@ -10,7 +10,7 @@ export type FetchStatus = "idle" | "fetching" | "paused";
 /** Context handed to a query function. */
 export interface QueryFunctionContext<TPageParam = unknown> {
   /** The key this query was registered under. */
-  key: QueryKey;
+  queryKey: QueryKey;
   /** Aborts when the query is cancelled or superseded. Pass it to your client. */
   signal: AbortSignal;
   /** The cursor for this page, on infinite queries. */
@@ -36,6 +36,12 @@ export interface QueryState<TData = unknown, TError = unknown> {
   errorUpdatedAt: number;
   /** Consecutive failed attempts for the current fetch. */
   failureCount: number;
+  /** True when `status === "success"`. */
+  isSuccess: boolean;
+  /** True when `status === "error"`. */
+  isError: boolean;
+  /** True when `status === "pending"` — no data and no error yet. */
+  isPending: boolean;
   /** True while data is older than `staleTime`. */
   isStale: boolean;
   /** True while a fetch is in flight. */
@@ -48,11 +54,20 @@ export interface QueryState<TData = unknown, TError = unknown> {
   isPlaceholder: boolean;
 }
 
+/**
+ * How a query behaves when the network is unavailable.
+ *
+ * `"online"` waits rather than burning a retry budget on a request that cannot
+ * succeed; `"always"` ignores connectivity, which suits queries served from a
+ * local cache or a service worker.
+ */
+export type NetworkMode = "online" | "always" | "offlineFirst";
+
 /** Options shared by queries. */
 export interface QueryOptions<TData = unknown, TError = unknown, TPageParam = unknown>
   extends RetryPolicy<TError> {
-  key: QueryKey;
-  fn: QueryFunction<TData, TPageParam>;
+  queryKey: QueryKey;
+  queryFn: QueryFunction<TData, TPageParam>;
 
   /** How long data stays fresh, in ms. Defaults to `0` — immediately stale. */
   staleTime?: number;
@@ -92,12 +107,24 @@ export interface QueryOptions<TData = unknown, TError = unknown, TPageParam = un
 
   /** When `initialData` was obtained, as epoch ms. */
   initialDataUpdatedAt?: number;
+
+  /** How to behave while offline. Defaults to `"online"`. */
+  networkMode?: NetworkMode;
+
+  /**
+   * Reuse previous object references for unchanged data, so `===` comparisons
+   * and memoized components survive a refetch. Defaults to `true`.
+   */
+  structuralSharing?: boolean;
+
+  /** Arbitrary data attached to the query, for logging and devtools. */
+  meta?: Record<string, unknown>;
 }
 
 /** The subset of infinite-query options the paging helpers need. */
 export type PagingOptions<TData = unknown, TPageParam = unknown> = Pick<
   InfiniteQueryOptions<TData, unknown, TPageParam>,
-  "fn" | "initialPageParam" | "getNextPageParam" | "getPreviousPageParam" | "maxPages"
+  "queryFn" | "initialPageParam" | "getNextPageParam" | "getPreviousPageParam" | "maxPages"
 >;
 
 /** Options for an infinite query. */
@@ -135,7 +162,7 @@ export interface InfiniteData<TData = unknown, TPageParam = unknown> {
 /** Narrows which queries an operation applies to. */
 export interface QueryFilters {
   /** Matches any key beginning with this prefix. */
-  key?: QueryKey;
+  queryKey?: QueryKey;
   /** Requires an exact key match instead of a prefix match. */
   exact?: boolean;
   /** Restricts to queries with or without observers. */
@@ -143,7 +170,7 @@ export interface QueryFilters {
   /** Restricts to stale or fresh queries. */
   stale?: boolean;
   /** Arbitrary extra test. */
-  predicate?: (query: { key: QueryKey; state: QueryState }) => boolean;
+  predicate?: (query: { queryKey: QueryKey; state: QueryState }) => boolean;
 }
 
 /** The observable state of a mutation. */
@@ -163,7 +190,7 @@ export interface MutationOptions<
   TVariables = unknown,
   TContext = unknown,
 > extends RetryPolicy<TError> {
-  fn: (variables: TVariables, context: { signal: AbortSignal }) => TData | Promise<TData>;
+  mutationFn: (variables: TVariables, context: { signal: AbortSignal }) => TData | Promise<TData>;
 
   /**
    * Runs before the mutation. Return a context value to pass to the later
@@ -183,6 +210,12 @@ export interface MutationOptions<
     variables: TVariables,
     context: TContext | undefined,
   ) => unknown;
+
+  /** How to behave while offline. Defaults to `"online"`, which pauses. */
+  networkMode?: NetworkMode;
+
+  /** Arbitrary data attached to the mutation, for logging and devtools. */
+  meta?: Record<string, unknown>;
 }
 
 /** Persists the query cache across reloads. */
@@ -197,8 +230,15 @@ export interface PersistedCache {
   version: number;
   savedAt: number;
   entries: Array<{
-    key: QueryKey;
+    queryKey: QueryKey;
     data: unknown;
     dataUpdatedAt: number;
   }>;
+}
+
+/** Something that happened to the query cache. */
+export interface QueryCacheEvent {
+  type: "added" | "updated" | "removed";
+  queryKey: QueryKey;
+  state: QueryState;
 }

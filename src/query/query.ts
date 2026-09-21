@@ -1,4 +1,7 @@
 import { unref } from "../core/timer.js";
+import { isOnline } from "./focus.js";
+import { notifyManager } from "./notify.js";
+import { replaceEqualDeep } from "./structural.js";
 import { hashKey, type QueryKey } from "./keys.js";
 import { withRetry } from "./retry.js";
 import type { QueryOptions, QueryState } from "./types.js";
@@ -11,7 +14,7 @@ import type { QueryOptions, QueryState } from "./types.js";
  * counterpart to transport deduplication.
  */
 export class Query<TData = unknown, TError = unknown> {
-  readonly key: QueryKey;
+  readonly queryKey: QueryKey;
   readonly hash: string;
 
   state: QueryState<TData, TError>;
@@ -27,8 +30,8 @@ export class Query<TData = unknown, TError = unknown> {
     options: QueryOptions<TData, TError, unknown>,
     onGarbageCollect: (query: Query<TData, TError>) => void,
   ) {
-    this.key = options.key;
-    this.hash = hashKey(options.key);
+    this.queryKey = options.queryKey;
+    this.hash = hashKey(options.queryKey);
     this.options = options;
     this.#onGarbageCollect = onGarbageCollect;
 
@@ -44,6 +47,9 @@ export class Query<TData = unknown, TError = unknown> {
       dataUpdatedAt: initial !== undefined ? (options.initialDataUpdatedAt ?? Date.now()) : 0,
       errorUpdatedAt: 0,
       failureCount: 0,
+      isSuccess: initial !== undefined,
+      isError: false,
+      isPending: initial === undefined,
       isStale: true,
       isFetching: false,
       isLoading: initial === undefined,
@@ -79,14 +85,19 @@ export class Query<TData = unknown, TError = unknown> {
   }
 
   #notify(): void {
-    for (const listener of this.#observers) listener();
+    // Batched, so twenty invalidations become one render pass rather than twenty.
+    for (const listener of this.#observers) notifyManager.schedule(listener);
   }
 
   #recomputeDerived(): void {
-    this.state.isStale = this.isStale();
-    this.state.isFetching = this.state.fetchStatus === "fetching";
-    this.state.isLoading = this.state.status === "pending" && this.state.isFetching;
-    this.state.isRefetching = this.state.isFetching && this.state.status !== "pending";
+    const state = this.state;
+    state.isStale = this.isStale();
+    state.isFetching = state.fetchStatus === "fetching";
+    state.isSuccess = state.status === "success";
+    state.isError = state.status === "error";
+    state.isPending = state.status === "pending";
+    state.isLoading = state.isPending && state.isFetching;
+    state.isRefetching = state.isFetching && !state.isPending;
   }
 
   #setState(patch: Partial<QueryState<TData, TError>>): void {
@@ -117,10 +128,15 @@ export class Query<TData = unknown, TError = unknown> {
 
   /** Writes data directly, as `setQueryData` and optimistic updates do. */
   setData(updater: TData | ((previous: TData | undefined) => TData), updatedAt = Date.now()): TData {
-    const next =
+    const produced =
       typeof updater === "function"
         ? (updater as (previous: TData | undefined) => TData)(this.state.data)
         : updater;
+
+    const next =
+      this.options.structuralSharing === false
+        ? produced
+        : replaceEqualDeep(this.state.data, produced);
 
     this.#setState({
       data: next,
@@ -155,14 +171,25 @@ export class Query<TData = unknown, TError = unknown> {
     if (options) this.options = options;
     if (this.#promise) return this.#promise;
 
+    // A request that cannot reach the network should wait, not burn retries.
+    const networkMode = this.options.networkMode ?? "online";
+    if (networkMode === "online" && !isOnline()) {
+      this.#setState({ fetchStatus: "paused" });
+      return Promise.resolve(this.state.data as TData);
+    }
+
     const controller = new AbortController();
     this.#controller = controller;
 
     this.#setState({ fetchStatus: "fetching", failureCount: 0 });
 
     this.#promise = this.#run(controller.signal)
-      .then((data) => {
-        if (controller.signal.aborted) return data;
+      .then((raw) => {
+        if (controller.signal.aborted) return raw;
+        const data =
+          this.options.structuralSharing === false
+            ? raw
+            : replaceEqualDeep(this.state.data, raw);
         this.#setState({
           status: "success",
           data,
@@ -196,8 +223,8 @@ export class Query<TData = unknown, TError = unknown> {
   #run(signal: AbortSignal): Promise<TData> {
     return withRetry<TData, TError>(
       () =>
-        this.options.fn({
-          key: this.key,
+        this.options.queryFn({
+          queryKey: this.queryKey,
           signal,
           pageParam: undefined,
           direction: "forward",

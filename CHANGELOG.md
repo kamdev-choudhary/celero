@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`celero/query`** — a framework-agnostic data layer, shipped as a separate
+  entry point so the core bundle is unaffected. Covers request caching,
+  deduplication, stale-while-revalidate, background refetch (on mount, focus,
+  reconnect and interval), invalidation by prefix/exact/predicate, optimistic
+  updates with exact rollback, mutation management, pagination, infinite
+  queries with bidirectional paging and `maxPages`, prefetching, offline
+  persistence, cross-tab synchronization over `BroadcastChannel`, cancellation
+  and reference-counted garbage collection.
+
 - **Default export**, so the package can be used without any setup the way
   axios is: `import celero from "celero"; await celero.get(url)`. It is the
   same instance as the named `celero` export.
@@ -22,10 +31,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Progress` type, plus `sizeOf`, `countStream` and `withDownloadProgress`
   exports.
 
+### Changed
+
+- **`celero/query` uses the ecosystem's names.** `key` → `queryKey`,
+  `fn` → `queryFn`, mutations take `mutationFn`, and filters/predicates use
+  `queryKey`. Anyone who has used a query library can read it without a
+  translation step.
+- **Infinite queries bind their options.** `qc.infiniteQuery(options)` returns
+  a handle with `fetch()`, `fetchNextPage()`, `fetchPreviousPage()`,
+  `refetch()`, `subscribe()` and live `data` / `pages` / `hasNextPage`
+  properties. Previously every call re-took the whole options object, which was
+  verbose and easy to get subtly out of sync.
+- **Query state carries the standard flags** — `isPending`, `isSuccess`,
+  `isError` alongside the existing `isLoading`, `isFetching`, `isRefetching`,
+  `isStale` and `isPlaceholder` — so callers never derive them from `status`.
+- Removed duplicated retry logic. `shouldRetry`, `retryDelay` and the retry
+  loop existed three times over; they now live once in `celero/query`'s
+  `withRetry`, and `sleep` is shared with the core rather than reimplemented.
+  Timer `unref` boilerplate is a single helper.
+
 ### Fixed
 
 - A response wrapped for download progress lost `response.url`, which would
   have reported the pre-redirect URL. The final URL is now threaded through.
+- Cancelling a query or mutation before its function started would hang
+  forever: the already-aborted signal meant an `abort` listener registered
+  inside the function never fired. `withRetry` now checks before running.
+- Infinite queries used `undefined` as the "no more pages" sentinel, so
+  `initialPageParam: undefined` — the normal shape for a cursor API's first
+  request — looked like the end of the list. A distinct symbol is used now.
 
 ## [0.2.0] - 2026-09-21
 
