@@ -1,16 +1,32 @@
 import { ConfigError } from "./errors.js";
 import { InterceptorRegistry } from "./interceptors.js";
+import { CircuitBreaker, defaultBreakerKey } from "./core/breaker.js";
+import { MemoryCacheStore } from "./core/cache.js";
 import { mergeOptions } from "./core/config.js";
+import { Deduper } from "./core/dedup.js";
 import { dispatch } from "./core/dispatch.js";
 import { mergeHeaders } from "./core/headers.js";
+import {
+  resolveBreakerOptions,
+  runPipeline,
+  type Runtime,
+} from "./core/pipeline.js";
+import { validateWithSchema } from "./core/schema.js";
 import { applyPathParams, buildURL } from "./core/url.js";
 import type {
-  ClientOptions,
+  CacheController,
+  CacheStore,
   CeleroClient,
   CeleroResponse,
+  CircuitBreakerController,
+  CircuitState,
+  ClientOptions,
   FetchLike,
   RequestOptions,
   ResolvedRequest,
+  ServerSentEvent,
+  StandardSchemaV1,
+  StreamResponse,
 } from "./types.js";
 
 /**
@@ -40,12 +56,13 @@ function resolveRequest(
 ): ResolvedRequest {
   const merged = mergeOptions(defaults, options);
   const method = (merged.method ?? "GET").toUpperCase();
+  const path = applyPathParams(url, merged.pathParams);
 
   return {
     method,
     url: buildURL(
       merged.baseURL,
-      url,
+      path,
       defaults.params,
       options.params,
       merged.arrayFormat,
@@ -76,10 +93,23 @@ function chain<V>(
   return promise;
 }
 
+/** Validates every item of a stream, so a bad element fails where it arrives. */
+async function* validateEach<T>(
+  source: AsyncIterable<unknown>,
+  schema: StandardSchemaV1<unknown, T>,
+  response: Response,
+  request: ResolvedRequest,
+): AsyncGenerator<T, void, unknown> {
+  for await (const item of source) {
+    yield await validateWithSchema(schema, item, response, request);
+  }
+}
+
 function build(
   defaults: ClientOptions,
   requestInterceptors: InterceptorRegistry<ResolvedRequest>,
   responseInterceptors: InterceptorRegistry<CeleroResponse>,
+  runtime: Runtime,
 ): CeleroClient {
   async function request<T>(
     url: string,
@@ -94,7 +124,9 @@ function build(
       requestInterceptors.list(),
     );
 
-    const send = dispatch<T>(resolved, fetchImpl) as Promise<CeleroResponse>;
+    const send = runPipeline(resolved, runtime, (target, signal) =>
+      dispatch(target, fetchImpl, signal),
+    );
 
     return (await chain(
       send,
@@ -112,7 +144,82 @@ function build(
     <T>(url: string, body?: unknown, options: RequestOptions<T> = {}) =>
       request<T>(url, { ...options, method, body });
 
-  return {
+  /**
+   * Streams are never cached or deduplicated: a `ReadableStream` has exactly
+   * one consumer, so sharing one between callers would starve all but the first.
+   */
+  async function streamRequest<T>(
+    url: string,
+    options: RequestOptions,
+    responseType: "sse" | "ndjson",
+  ): Promise<StreamResponse<T>> {
+    const response = await request<AsyncIterable<T>>(url, {
+      ...(options as RequestOptions<AsyncIterable<T>>),
+      responseType,
+      responseCache: false,
+      dedup: false,
+    });
+    return response as unknown as StreamResponse<T>;
+  }
+
+  const cache: CacheController = {
+    async invalidate(target) {
+      const store: CacheStore = runtime.cacheStore;
+      const keys = await store.keys?.();
+      if (!keys) {
+        throw new ConfigError(
+          "The configured cache store does not implement keys(), so entries cannot be invalidated by URL. Pass a predicate-free store or call clear().",
+        );
+      }
+
+      const matches =
+        typeof target === "function"
+          ? target
+          : (key: string): boolean => {
+              const [method, url] = JSON.parse(key) as [string, string];
+              if (typeof target === "string") {
+                return (
+                  url ===
+                  buildURL(defaults.baseURL, target, undefined, undefined)
+                );
+              }
+              const wanted = buildURL(
+                defaults.baseURL,
+                target.url,
+                undefined,
+                undefined,
+              );
+              return (
+                url === wanted &&
+                (!target.method || method === target.method.toUpperCase())
+              );
+            };
+
+      for (const key of keys) {
+        if (matches(key)) await store.delete(key);
+      }
+    },
+    async clear() {
+      await runtime.cacheStore.clear();
+    },
+  };
+
+  const breaker: CircuitBreakerController = {
+    stateOf(target: string): CircuitState {
+      let key = target;
+      try {
+        key = new URL(target, defaults.baseURL).origin;
+      } catch {
+        // Not a URL — treat it as an explicit circuit key.
+      }
+      return runtime.breaker.stateOf(key);
+    },
+    reset() {
+      runtime.breaker.reset();
+    },
+  };
+
+  const client = {
     defaults,
     interceptors: {
       request: requestInterceptors,
@@ -126,15 +233,38 @@ function build(
     post: withBody("POST"),
     put: withBody("PUT"),
     patch: withBody("PATCH"),
+    sse: (url: string, options: RequestOptions = {}) =>
+      streamRequest<ServerSentEvent>(url, options, "sse"),
+    ndjson: async (url: string, options: RequestOptions = {}) => {
+      const response = await streamRequest<unknown>(url, options, "ndjson");
+      const schema = options.schema;
+      if (!schema) return response;
+
+      return {
+        ...response,
+        data: validateEach(
+          response.data,
+          schema,
+          response.raw,
+          response.request,
+        ),
+      };
+    },
+    cache,
+    breaker,
     extend(overrides: ClientOptions = {}): CeleroClient {
       // Interceptors are copied, not shared: a child never mutates its parent.
+      // The runtime *is* shared, so cache entries and circuit state are global.
       return build(
         mergeOptions(defaults, overrides),
         requestInterceptors.fork(),
         responseInterceptors.fork(),
+        runtime,
       );
     },
   };
+
+  return client as unknown as CeleroClient;
 }
 
 /**
@@ -155,10 +285,24 @@ function build(
  * ```
  */
 export function createClient(options: ClientOptions = {}): CeleroClient {
+  const defaults = mergeOptions({}, options);
+  const breakerOptions = resolveBreakerOptions(defaults.breaker) ?? {};
+  const cacheOptions =
+    typeof defaults.responseCache === "object"
+      ? defaults.responseCache
+      : undefined;
+
+  const runtime: Runtime = {
+    deduper: new Deduper(),
+    breaker: new CircuitBreaker(breakerOptions),
+    cacheStore: cacheOptions?.store ?? new MemoryCacheStore(),
+  };
+
   return build(
-    mergeOptions({}, options),
+    defaults,
     new InterceptorRegistry<ResolvedRequest>(),
     new InterceptorRegistry<CeleroResponse>(),
+    runtime,
   );
 }
 
@@ -169,3 +313,5 @@ export function createClient(options: ClientOptions = {}): CeleroClient {
  * shared defaults and interceptors are the point of the library.
  */
 export const celero: CeleroClient = createClient();
+
+export { defaultBreakerKey };

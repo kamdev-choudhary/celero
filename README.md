@@ -40,6 +40,11 @@ const { data } = await api.get<User>("/users/123");
 - [Error handling](#error-handling)
 - [Timeouts and cancellation](#timeouts-and-cancellation)
 - [Retries](#retries)
+- [Circuit breaker](#circuit-breaker)
+- [Caching](#caching)
+- [Deduplication](#deduplication)
+- [Streaming: SSE and NDJSON](#streaming-sse-and-ndjson)
+- [Schema validation](#schema-validation)
 - [Interceptors](#interceptors)
 - [Extending clients](#extending-clients)
 - [Response types](#response-types)
@@ -70,6 +75,10 @@ Celero is that wrapper, written once and tested.
 | Retries | Write the loop | `retry: { attempts: 3 }`, exponential backoff + jitter |
 | Errors | `TypeError: fetch failed` for everything | Distinct typed errors with guards |
 | Auth refresh | Scattered call sites | One response interceptor |
+| Streaming | Hand-rolled SSE parser | `api.sse()` / `api.ndjson()` async iterables |
+| Validation | `as User` and hope | `schema` with Zod, Valibot or ArkType |
+| Outage behaviour | Retries pile on | Circuit breaker fails fast |
+| Caching | None | TTL, stale-while-revalidate, `ETag` |
 
 What it deliberately is **not**: a request/response mocking framework, a cache,
 or a replacement for your data-fetching library. It is the transport layer.
@@ -263,6 +272,14 @@ await api.get("/search?sort=asc", { params: { q: "ada", page: null } });
 // /search?sort=asc&api_key=abc&q=ada
 ```
 
+Nested objects use bracket notation, which is what JSON:API and Rails-style
+backends expect:
+
+```ts
+await api.get("/issues", { params: { filter: { status: "open", owner: "ada" } } });
+// /issues?filter[status]=open&filter[owner]=ada
+```
+
 Arrays support four encodings via `arrayFormat` (default `"repeat"`):
 
 ```ts
@@ -272,6 +289,21 @@ await api.get("/posts", { params: { tag: ["a", "b"] }, arrayFormat: "repeat" });
 // "indices"  -> tag[0]=a&tag[1]=b
 // "comma"    -> tag=a,b
 ```
+
+---
+
+### Path parameters
+
+`:name` placeholders keep ids out of template literals, and values are
+percent-encoded so they cannot break out of their segment:
+
+```ts
+await api.get("/users/:id/posts/:postId", { pathParams: { id: 7, postId: "a b" } });
+// /users/7/posts/a%20b
+```
+
+A missing placeholder value throws `ConfigError` rather than sending `:id`
+literally.
 
 ---
 
@@ -328,8 +360,9 @@ try {
 | `CanceledError` | `ERR_CANCELED` | Your `AbortSignal` fired |
 | `ParseError` | `ERR_PARSE` | The body could not be decoded as the requested type |
 | `ConfigError` | `ERR_CONFIG` | The request was unusable before dispatch |
+| `CircuitOpenError` | `ERR_CIRCUIT_OPEN` | The circuit breaker is open; no request was sent |
 
-All six extend `CeleroError`, so one `catch` distinguishes "the request
+All seven extend `CeleroError`, so one `catch` distinguishes "the request
 failed" from "my code threw":
 
 ```ts
@@ -351,7 +384,7 @@ try {
 ```
 
 Guards are exported for each: `isHttpError`, `isTimeoutError`, `isNetworkError`,
-`isCanceledError`, `isParseError`, `isCeleroError`.
+`isCanceledError`, `isParseError`, `isCircuitOpenError`, `isCeleroError`.
 
 Every error has a `toJSON()` producing a flat, log-friendly object:
 
@@ -482,6 +515,270 @@ const api = createClient({
 
 `shouldRetry` replaces the built-in decision entirely. `onRetry` runs before
 each backoff — use it for logging and metrics.
+
+---
+
+## Circuit breaker
+
+Retries alone make an outage worse: every client multiplies its load against a
+service that is already failing. The breaker is what stops that. After enough
+consecutive failures it fails fast for a cooldown, then lets a single probe
+through before closing again.
+
+Off by default. `true` enables it with sensible settings:
+
+```ts
+const api = createClient({
+  baseURL: "https://api.example.com",
+  retry: { attempts: 3 },
+  breaker: true,
+});
+```
+
+```ts
+breaker: {
+  failureThreshold: 5,     // consecutive failures before opening
+  resetTimeout: 30_000,    // how long to stay open
+  successThreshold: 1,     // probes needed to close again
+  onStateChange: (state, key) => logger.warn("circuit", { state, key }),
+}
+```
+
+While the circuit is open, requests throw `CircuitOpenError` **without touching
+the network**:
+
+```ts
+import { isCircuitOpenError } from "celero";
+
+try {
+  await api.get("/users");
+} catch (error) {
+  if (isCircuitOpenError(error)) {
+    // error.circuitKey  -> "https://api.example.com"
+    // error.retryAfter  -> ms until the next probe
+    return cachedFallback();
+  }
+  throw error;
+}
+```
+
+Circuits are keyed **by origin**, so one failing host never trips requests to
+another. A `4xx` does not count as a failure — the caller sent something wrong,
+the server is fine. Only 5xx, timeouts and transport errors do.
+
+```ts
+api.breaker.stateOf("https://api.example.com"); // "closed" | "open" | "half-open"
+api.breaker.reset();
+```
+
+Circuit state is shared across `extend()`, because a failing origin is a global
+fact rather than a per-client one.
+
+---
+
+## Caching
+
+An in-memory response cache with TTL freshness, stale-while-revalidate, and
+`ETag` / `Last-Modified` revalidation.
+
+> **This is not a replacement for TanStack Query or SWR.** Those are data
+> layers: React hooks, refetch on window focus, cross-component invalidation,
+> subscriptions. This is the caching engine underneath — useful on its own, and
+> happy to sit below one of those libraries.
+
+Off by default. A number is shorthand for `{ ttl }`:
+
+```ts
+const api = createClient({ baseURL: "...", responseCache: 60_000 });
+
+await api.get("/config");  // network
+await api.get("/config");  // cache hit, no request
+```
+
+Every response reports where it came from:
+
+```ts
+const { data, cached } = await api.get("/config");
+```
+
+### Stale-while-revalidate
+
+Serve instantly from cache, refresh in the background:
+
+```ts
+responseCache: {
+  ttl: 30_000,                  // fresh for 30s
+  staleWhileRevalidate: 300_000, // then serve stale for 5 more minutes
+}                                // while refreshing behind the caller
+```
+
+### Conditional revalidation
+
+When an entry expires but carries a validator, the next request is conditional.
+An unchanged resource costs a `304` instead of a whole body:
+
+```ts
+// Request:  If-None-Match: W/"v1"
+// Response: 304 Not Modified  -> the stored body is reused
+```
+
+On by default; disable with `revalidate: false`.
+
+### HTTP headers win by default
+
+`Cache-Control` from the response overrides your `ttl`, and `no-store` /
+`private` prevent storage entirely. Set `respectCacheControl: false` to ignore
+the server and use your own numbers.
+
+### Keys and isolation
+
+Entries are keyed by method, URL and varying headers — including
+`Authorization` by default, so **two users sharing a client never share cache
+entries**. The cost is a cache miss after a token refresh, which is the right
+trade.
+
+```ts
+responseCache: { ttl: 60_000, vary: ["accept", "authorization", "x-tenant"] }
+```
+
+### Invalidation
+
+```ts
+await api.cache.invalidate("/users/1");                       // one URL
+await api.cache.invalidate({ url: "/users/1", method: "GET" });
+await api.cache.invalidate((key) => key.includes("/users/")); // predicate
+await api.cache.clear();
+```
+
+Mutations do not invalidate automatically — call `invalidate` yourself after a
+write, so the rules stay explicit:
+
+```ts
+await api.put("/users/1", patch);
+await api.cache.invalidate("/users/1");
+```
+
+### Custom stores
+
+The default is an in-memory LRU (500 entries). Any object with
+`get`/`set`/`delete`/`clear` works, sync or async, so `localStorage` and
+IndexedDB are fine:
+
+```ts
+responseCache: { ttl: 60_000, store: new MemoryCacheStore(2_000) }
+```
+
+Only `GET` and `HEAD` are cached, and only successful responses.
+
+---
+
+## Deduplication
+
+Identical requests that overlap in time become one network call:
+
+```ts
+const api = createClient({ baseURL: "...", dedup: true });
+
+// One request, three callers.
+const [a, b, c] = await Promise.all([
+  api.get("/users/1"),
+  api.get("/users/1"),
+  api.get("/users/1"),
+]);
+```
+
+Callers are **reference-counted**. One of them aborting rejects only that
+caller; the shared request is cancelled only once every caller has abandoned
+it. This is what stops a single unmounting component from cancelling a request
+its siblings are still waiting on.
+
+Like the cache, dedup covers `GET` and `HEAD` only and keys on
+`Authorization`, so two users never share a response. In-flight requests are
+shared across `extend()`.
+
+---
+
+## Streaming: SSE and NDJSON
+
+Server-Sent Events, as an async iterable:
+
+```ts
+const { data: events } = await api.sse("/chat/completions", {
+  method: "POST",
+  body: { model: "...", stream: true },
+});
+
+for await (const event of events) {
+  if (event.data === "[DONE]") break;
+  const { delta } = JSON.parse(event.data);
+  process.stdout.write(delta);
+}
+```
+
+Each event is `{ event, data, id?, retry? }`. The parser follows the WHATWG
+rules: `:` lines are comments, multiple `data:` lines join with newlines, and
+events split across network chunks — or multi-byte characters split mid-rune —
+are reassembled correctly.
+
+Newline-delimited JSON:
+
+```ts
+const { data: rows } = await api.ndjson<LogLine>("/logs/export");
+
+for await (const row of rows) {
+  console.log(row.level, row.message);
+}
+```
+
+Both are also available as response types on any method:
+
+```ts
+await api.request("/events", { responseType: "sse" });
+await api.request("/export", { responseType: "ndjson" });
+```
+
+Streams are **never cached or deduplicated** — a `ReadableStream` has exactly
+one consumer, so sharing one between callers would starve all but the first.
+The `timeout` covers connecting and reading headers, not the lifetime of the
+stream.
+
+---
+
+## Schema validation
+
+`<T>` is an assertion. `schema` is a guarantee. Pass any
+[Standard Schema](https://standardschema.dev) — Zod, Valibot or ArkType — and
+the response is validated *and* the type inferred:
+
+```ts
+import { z } from "zod";
+
+const User = z.object({ id: z.number(), name: z.string(), email: z.email() });
+
+const { data } = await api.get("/users/1", { schema: User });
+//      ^? { id: number; name: string; email: string }
+```
+
+No type argument needed — it comes from the schema. Transforms and defaults
+apply as usual, and a mismatch throws `ParseError` naming the offending field:
+
+```
+ParseError: Response from https://api.example.com/users/1 failed schema
+validation — id: Invalid input: expected number, received string
+```
+
+Validation runs *after* `transformResponse`, so you can unwrap an envelope and
+then validate what is inside.
+
+For NDJSON, each item is validated as it arrives, so a bad row fails at the row
+rather than at the end:
+
+```ts
+const { data } = await api.ndjson("/logs", { schema: LogLine });
+```
+
+Celero has no dependency on any schema library — the Standard Schema interface
+is declared structurally, so the package stays zero-dependency.
 
 ---
 
@@ -754,10 +1051,17 @@ import {
 
   // errors
   CeleroError, HttpError, TimeoutError,
-  NetworkError, CanceledError, ParseError, ConfigError,
+  NetworkError, CanceledError, ParseError, ConfigError, CircuitOpenError,
   ErrorCode,
   isCeleroError, isHttpError, isTimeoutError,
-  isNetworkError, isCanceledError, isParseError,
+  isNetworkError, isCanceledError, isParseError, isCircuitOpenError,
+
+  // caching, resilience, streaming
+  MemoryCacheStore, CircuitBreaker, Deduper,
+  parseSSE, parseNDJSON,
+  requestKey, DEFAULT_VARY_HEADERS, DEFAULT_CACHE_METHODS,
+  parseMaxAge, parseStaleWhileRevalidate,
+  defaultBreakerKey, defaultIsFailure,
 
   // building blocks, for custom pipelines
   InterceptorRegistry,
@@ -771,8 +1075,12 @@ import {
 import type {
   ClientOptions, RequestOptions, CeleroClient, CeleroResponse,
   ResolvedRequest, RetryOptions, RetryContext,
-  ResponseType, ArrayFormat, HttpMethod, QueryParams,
+  ResponseType, ArrayFormat, HttpMethod, QueryParams, QueryObject,
   FetchLike, Interceptor, InterceptorManager,
+  CacheOptions, CacheEntry, CacheStore, CacheController,
+  BreakerOptions, CircuitState, CircuitBreakerController,
+  DedupOptions, ServerSentEvent, StreamResponse,
+  StandardSchemaV1, InferSchema, WithSchema,
 } from "celero";
 ```
 
@@ -791,10 +1099,17 @@ Things worth knowing before you adopt it:
   interceptor chain. Response interceptors see only the final outcome.
 - **No upload or download progress.** The Fetch standard does not expose upload
   progress; for downloads, use `responseType: "stream"` and count bytes.
-- **No built-in cache or deduplication.** That belongs a layer up, in your data
-  layer.
-- **`<T>` is an assertion, not validation.** Use `transformResponse` with a
-  schema library when the payload is untrusted.
+- **Caching is transport-level, not a data layer.** There are no React hooks,
+  no refetch on window focus and no cross-component invalidation. Pair it with
+  TanStack Query or SWR if you want those.
+- **The cache is per-process.** The default store is in-memory and is not
+  shared between server instances. Supply your own `CacheStore` for that.
+- **Mutations do not invalidate the cache automatically.** Call
+  `api.cache.invalidate()` after a write.
+- **Streams are never cached, deduplicated or retried.** A `ReadableStream` has
+  one consumer and cannot be replayed.
+- **`<T>` is an assertion, not validation.** Use `schema` when the payload is
+  untrusted.
 
 ---
 

@@ -32,7 +32,10 @@ export function mockFetch(...responders: Responder[]): MockFetch {
     const settle = (async () => {
       const value = typeof responder === "function" ? await responder() : responder;
       if (value instanceof Error) throw value;
-      return value;
+      // A Response body can only be read once, and the queue may replay an
+      // entry, so hand out a clone and keep the original pristine.
+      if (!value) throw new Error("mockFetch: responder produced no response");
+      return value.bodyUsed ? value : value.clone();
     })();
 
     const signal = init.signal;

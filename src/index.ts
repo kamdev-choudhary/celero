@@ -8,6 +8,8 @@ export { createClient, celero } from "./client.js";
 
 export {
   ErrorCode,
+  CircuitOpenError,
+  isCircuitOpenError,
   CeleroError,
   HttpError,
   TimeoutError,
@@ -24,6 +26,17 @@ export {
 } from "./errors.js";
 
 export { InterceptorRegistry } from "./interceptors.js";
+
+export { CircuitBreaker, defaultBreakerKey, defaultIsFailure } from "./core/breaker.js";
+export {
+  MemoryCacheStore,
+  DEFAULT_CACHE_METHODS,
+  parseMaxAge,
+  parseStaleWhileRevalidate,
+} from "./core/cache.js";
+export { Deduper } from "./core/dedup.js";
+export { DEFAULT_VARY_HEADERS, requestKey } from "./core/key.js";
+export { parseNDJSON, parseSSE } from "./core/stream.js";
 
 export {
   DEFAULT_RETRY_METHODS,
@@ -43,6 +56,23 @@ export { defaultValidateStatus, mergeOptions } from "./core/config.js";
 
 export type {
   ArrayFormat,
+  BreakerOptions,
+  CacheController,
+  CacheEntry,
+  CacheOptions,
+  CacheStore,
+  CircuitBreakerController,
+  CircuitState,
+  DedupOptions,
+  InferSchema,
+  QueryObject,
+  QueryScalar,
+  ServerSentEvent,
+  StandardSchemaIssue,
+  StandardSchemaResult,
+  StandardSchemaV1,
+  StreamResponse,
+  WithSchema,
   ClientOptions,
   CeleroClient,
   CeleroResponse,

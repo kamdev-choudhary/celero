@@ -32,6 +32,13 @@ export class Deduper {
   ): Promise<CeleroResponse> {
     let flight = this.#flights.get(key);
 
+    // A flight whose shared request was already aborted cannot be joined; the
+    // next caller starts a fresh one.
+    if (flight?.controller.signal.aborted) {
+      this.#flights.delete(key);
+      flight = undefined;
+    }
+
     if (!flight) {
       const controller = new AbortController();
       const created: Flight = {
@@ -39,11 +46,14 @@ export class Deduper {
         refs: 0,
         promise: Promise.resolve().then(() => send(controller.signal)),
       };
-      // Never let an unobserved rejection escape before a joiner attaches.
-      created.promise.catch(() => undefined);
-      void created.promise.finally(() => {
-        if (this.#flights.get(key) === created) this.#flights.delete(key);
-      });
+      // `finally` returns a fresh promise that rejects too, so the catch has to
+      // come after it. Without this an unjoined failure is an unhandled
+      // rejection, which crashes a Node process under --unhandled-rejections.
+      created.promise
+        .finally(() => {
+          if (this.#flights.get(key) === created) this.#flights.delete(key);
+        })
+        .catch(() => undefined);
       this.#flights.set(key, created);
       flight = created;
     }
@@ -63,8 +73,12 @@ export class Deduper {
       if (released) return;
       released = true;
       flight.refs -= 1;
-      // The last caller to leave turns the lights off.
-      if (flight.refs <= 0) flight.controller.abort();
+      if (flight.refs <= 0) {
+        const timer = setTimeout(() => {
+          if (flight.refs <= 0) flight.controller.abort();
+        }, 0);
+        (timer as { unref?: () => void }).unref?.();
+      }
     };
 
     if (!signal) return flight.promise.finally(release);

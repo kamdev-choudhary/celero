@@ -8,6 +8,11 @@ the [README](../README.md).
 - [Client methods](#client-methods)
 - [`ClientOptions` / `RequestOptions`](#clientoptions--requestoptions)
 - [`RetryOptions`](#retryoptions)
+- [`CacheOptions`](#cacheoptions)
+- [`BreakerOptions`](#breakeroptions)
+- [`DedupOptions`](#dedupoptions)
+- [Schema validation](#schema-validation)
+- [Streaming](#streaming)
 - [`RetryContext`](#retrycontext)
 - [`CeleroResponse<T>`](#celeroresponset)
 - [`ResolvedRequest`](#resolvedrequest)
@@ -89,7 +94,8 @@ existing children.
 | `method` | `HttpMethod \| string` | `"GET"` | Uppercased before dispatch |
 | `baseURL` | `string` | — | Ignored when the path is absolute or protocol-relative |
 | `headers` | `Record<string, string \| number \| boolean \| null> \| [string, string][] \| Headers` | — | Keys are case-insensitive; `null` deletes an inherited header |
-| `params` | `Record<string, QueryValue> \| URLSearchParams \| string` | — | `null`/`undefined` values are omitted; `Date` becomes ISO |
+| `params` | `QueryObject \| URLSearchParams \| string` | — | Nullish values omitted, `Date` becomes ISO, nested objects use bracket notation |
+| `pathParams` | `Record<string, string \| number \| boolean>` | — | Fills `:name` placeholders; values are percent-encoded |
 | `arrayFormat` | `"repeat" \| "brackets" \| "comma" \| "indices"` | `"repeat"` | How array params are encoded |
 | `body` | `unknown` | — | Plain objects/arrays are JSON-encoded; native types pass through |
 
@@ -97,7 +103,7 @@ existing children.
 
 | Option | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `responseType` | `"auto" \| "json" \| "text" \| "blob" \| "arrayBuffer" \| "formData" \| "stream"` | `"auto"` | `"auto"` decodes from `Content-Type` |
+| `responseType` | `"auto" \| "json" \| "text" \| "blob" \| "arrayBuffer" \| "formData" \| "stream" \| "sse" \| "ndjson"` | `"auto"` | `"auto"` decodes from `Content-Type`; `"sse"`/`"ndjson"` yield async iterables |
 | `validateStatus` | `((status: number) => boolean) \| null` | `status >= 200 && status < 300` | `null` accepts every status |
 | `transformRequest` | `(body: BodyInit \| undefined, request: ResolvedRequest) => BodyInit \| undefined` | — | Runs after encoding, before dispatch |
 | `transformResponse` | `(data: unknown, response: Response) => T \| Promise<T>` | — | Runs on the parsed body; the place for schema validation |
@@ -109,6 +115,10 @@ existing children.
 | `timeout` | `number` | `0` | Milliseconds; `0` disables. Covers dispatch through body decode |
 | `signal` | `AbortSignal \| null` | — | Composed with the timeout; whichever fires first wins |
 | `retry` | `RetryOptions \| number \| false` | `false` | A number is shorthand for `{ attempts: n }` |
+| `responseCache` | `CacheOptions \| number \| false` | `false` | A number is shorthand for `{ ttl: n }` |
+| `dedup` | `DedupOptions \| boolean` | `false` | Coalesce identical in-flight requests |
+| `breaker` | `BreakerOptions \| boolean` | `false` | Fail fast while an origin is unhealthy |
+| `schema` | `StandardSchemaV1` | — | Validates `response.data`; also infers its type |
 
 ### Escape hatches
 
@@ -161,6 +171,162 @@ interface RetryContext {
 
 ---
 
+## `CacheOptions`
+
+| Option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `ttl` | `number` | `0` | How long an entry stays fresh, in ms |
+| `staleWhileRevalidate` | `number` | `0` | Window after `ttl` where stale is served while refreshing |
+| `methods` | `string[]` | `["GET", "HEAD"]` | Safe methods only, by default |
+| `store` | `CacheStore` | in-memory LRU (500) | Sync or async; `localStorage`/IndexedDB both work |
+| `respectCacheControl` | `boolean` | `true` | Response `Cache-Control` overrides `ttl`; honours `no-store`/`no-cache` |
+| `revalidate` | `boolean` | `true` | Send `If-None-Match`/`If-Modified-Since` for an expired entry with a validator |
+| `vary` | `string[]` | `["accept", "accept-language", "authorization"]` | Headers that form part of the key |
+| `key` | `(request) => string` | — | Replaces key generation entirely |
+
+Only successful responses are stored. An entry is skipped when it would be
+neither fresh nor revalidatable.
+
+### `CacheEntry`
+
+```ts
+interface CacheEntry<T = unknown> {
+  data: T;
+  status: number;
+  statusText: string;
+  headers: Array<[string, string]>;  // entries, so it stays serializable
+  url: string;
+  storedAt: number;                  // epoch ms
+  staleAt: number;                   // fresh before this
+  expiresAt: number;                 // unusable after this, except to revalidate
+  etag?: string;
+  lastModified?: string;
+}
+```
+
+### `CacheStore`
+
+```ts
+interface CacheStore {
+  get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>;
+  set(key: string, entry: CacheEntry): void | Promise<void>;
+  delete(key: string): void | Promise<void>;
+  clear(): void | Promise<void>;
+  keys?(): string[] | Promise<string[]>;  // needed for invalidate()
+}
+```
+
+A store without `keys()` cannot support `cache.invalidate()`; calling it throws
+`ConfigError`. `cache.clear()` always works.
+
+### `client.cache`
+
+```ts
+await api.cache.invalidate("/users/1");
+await api.cache.invalidate({ url: "/users/1", method: "GET" });
+await api.cache.invalidate((key) => key.includes("/users/"));
+await api.cache.clear();
+```
+
+---
+
+## `BreakerOptions`
+
+| Option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `failureThreshold` | `number` | `5` | Consecutive failures before opening |
+| `resetTimeout` | `number` | `30_000` | How long the circuit stays open, in ms |
+| `successThreshold` | `number` | `1` | Successful probes needed to close |
+| `key` | `(request) => string` | origin | Groups requests into circuits |
+| `isFailure` | `(error) => boolean` | 5xx, timeouts, transport | `4xx` does not count |
+| `onStateChange` | `(state, key) => void` | — | State transition hook |
+
+States are `"closed"`, `"open"` and `"half-open"`. A failed probe re-opens
+immediately rather than counting to the threshold again.
+
+Breaker options are read from the **client** when it is created; per-request
+`breaker: false` opts a call out, but per-request tuning of thresholds does not
+apply, because the circuit is shared state.
+
+### `client.breaker`
+
+```ts
+api.breaker.stateOf("https://api.example.com"); // CircuitState
+api.breaker.reset();
+```
+
+---
+
+## `DedupOptions`
+
+| Option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `methods` | `string[]` | `["GET", "HEAD"]` | Safe methods only |
+| `vary` | `string[]` | `["accept", "accept-language", "authorization"]` | Headers forming the key |
+| `key` | `(request) => string` | — | Replaces key generation |
+
+Joiners are reference-counted: one caller aborting rejects only that caller,
+and the shared request is cancelled only when every caller has abandoned it.
+
+---
+
+## Schema validation
+
+`schema` accepts any [Standard Schema](https://standardschema.dev)
+implementation — Zod 3.24+, Valibot, ArkType — and both validates the body and
+infers the response type.
+
+```ts
+const { data } = await api.get("/users/1", { schema: User });
+//      ^? inferred from User, no type argument needed
+```
+
+- Runs **after** `transformResponse`.
+- A failure throws `ParseError` listing up to five issues with their paths.
+- For `ndjson`, each item is validated as it is yielded.
+- Not applied to `stream` / `sse` responses.
+
+The `StandardSchemaV1` interface is declared structurally, so Celero has no
+dependency — type or runtime — on any schema library.
+
+---
+
+## Streaming
+
+### `client.sse(url, options?)`
+
+Resolves to a `StreamResponse<ServerSentEvent>`:
+
+```ts
+interface ServerSentEvent {
+  event: string;   // "message" when the server omits it
+  data: string;    // multiple data: lines joined with newlines
+  id?: string;
+  retry?: number;  // ms
+}
+```
+
+### `client.ndjson(url, options?)`
+
+Resolves to a `StreamResponse<T>`, one item per non-blank line. Pass `schema`
+to validate and type each item.
+
+### `StreamResponse<T>`
+
+Identical to `CeleroResponse` except `data` is an `AsyncIterable<T>` and the
+body has not been read.
+
+```ts
+interface StreamResponse<T> extends Omit<CeleroResponse<never>, "data"> {
+  data: AsyncIterable<T>;
+}
+```
+
+Streams are never cached, deduplicated or retried. `timeout` covers connecting
+and reading headers, not the lifetime of the stream.
+
+---
+
 ## `CeleroResponse<T>`
 
 ```ts
@@ -171,6 +337,7 @@ interface CeleroResponse<T = unknown> {
   headers: Headers;
   url: string;               // final URL, after redirects
   ok: boolean;               // whether the status passed validateStatus
+  cached: boolean;           // true when served from the response cache
   raw: Response;             // body already consumed, unless responseType is "stream"
   request: ResolvedRequest;
 }
@@ -243,6 +410,7 @@ class CeleroError extends Error {
 | `CanceledError` | `ERR_CANCELED` | `cause` — the abort reason |
 | `ParseError` | `ERR_PARSE` | `response: Response`, `cause` |
 | `ConfigError` | `ERR_CONFIG` | — |
+| `CircuitOpenError` | `ERR_CIRCUIT_OPEN` | `circuitKey: string`, `retryAfter: number` |
 
 `ErrorCode` is exported as a const object and a type:
 
@@ -298,5 +466,5 @@ Merge rules:
 | `meta` | Merged key by key |
 | `fetchOptions` | Merged key by key |
 | `params` | Merged; a per-request key replaces the inherited value |
-| `retry` | Merged field by field when both sides are objects; otherwise replaced |
+| `retry`, `responseCache`, `dedup`, `breaker` | Merged field by field when both sides are objects; otherwise replaced |
 | everything else | Replaced |
