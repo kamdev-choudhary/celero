@@ -16,7 +16,10 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     error: undefined,
     variables: undefined,
     submittedAt: 0,
+    isIdle: true,
     isPending: false,
+    isSuccess: false,
+    isError: false,
     isPaused: false,
   };
 
@@ -37,8 +40,12 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
 
   #setState(patch: Partial<MutationState<TData, TError, TVariables>>): void {
     this.state = { ...this.state, ...patch };
-    this.state.isPending = this.state.status === "pending";
-    this.state.isPaused = this.#paused !== undefined;
+    const state = this.state;
+    state.isIdle = state.status === "idle";
+    state.isPending = state.status === "pending";
+    state.isSuccess = state.status === "success";
+    state.isError = state.status === "error";
+    state.isPaused = this.#paused !== undefined;
     for (const listener of this.#listeners) listener(this.state);
   }
 

@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`celero/react`** — React bindings: `useQuery`, `useMutation`,
+  `useInfiniteQuery`, `useQueryClient`, `useIsFetching`, `useIsMutating` and
+  `QueryClientProvider`. Built on `useSyncExternalStore`, so they are correct
+  under concurrent rendering. No provider is required; hooks fall back to the
+  shared client. React is an optional peer dependency and the entry point is
+  separate, so it costs nothing unless imported.
 - **A shared `queryClient`**, so a cache no longer has to be constructed in
   every file. `configureQueryClient()` sets its defaults once at startup and
   mutates the existing instance, so modules that already imported it see the
@@ -76,6 +82,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a query or mutation before its function started would hang
   forever: the already-aborted signal meant an `abort` listener registered
   inside the function never fired. `withRetry` now checks before running.
+- `MutationState` had `isPending` but no `isIdle`, `isSuccess` or `isError`,
+  so `const { isError } = useMutation(...)` silently read `undefined`.
+- `QueryObserver` rebuilt its state object on every read and fetched from its
+  constructor. Both are incompatible with `useSyncExternalStore`: the first
+  makes React loop forever, the second double-fetches under StrictMode. The
+  observer now caches its snapshot and stays inert until subscribed.
+- Cache-event listeners subscribed as query *observers*, so `observerCount`
+  never reached zero — garbage collection stopped and every query looked
+  active, making `invalidateQueries` refetch data nothing was displaying.
+  Internal listeners use a separate channel that does not affect lifetime.
+- Subpath type resolution failed under TypeScript's legacy
+  `moduleResolution: "node"`; added `typesVersions`.
 - Infinite queries used `undefined` as the "no more pages" sentinel, so
   `initialPageParam: undefined` — the normal shape for a cursor API's first
   request — looked like the end of the list. A distinct symbol is used now.

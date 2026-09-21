@@ -53,6 +53,7 @@ const { data } = await api.get<User>("/users/123");
 - [Testing](#testing)
 - [Runtime support](#runtime-support)
 - [Query layer](#query-layer)
+- [React](#react)
 - [API reference](#api-reference)
 - [Design notes and limitations](#design-notes-and-limitations)
 
@@ -1162,6 +1163,32 @@ sits on. Full guide: [`docs/query.md`](docs/query.md).
 
 ---
 
+## React
+
+```tsx
+import { useQuery, useMutation } from "celero/react";
+
+function User({ id }) {
+  const { data, isPending, isError, error } = useQuery(userQuery(id));
+
+  if (isPending) return <Spinner />;
+  if (isError) return <Error message={error.message} />;
+  return <h1>{data.name}</h1>;
+}
+```
+
+`useQuery`, `useMutation`, `useInfiniteQuery`, `useQueryClient`,
+`useIsFetching`, `useIsMutating` and `QueryClientProvider` — all built on
+`useSyncExternalStore`, so they are correct under concurrent rendering and do
+not double-fetch in StrictMode. No provider is required; hooks fall back to the
+shared client.
+
+React is an **optional peer dependency**, and `celero/react` is a separate
+entry point, so it costs nothing unless imported. Full guide:
+[`docs/react.md`](docs/react.md).
+
+---
+
 ## API reference
 
 Detailed references live in [`docs/`](docs/):
@@ -1169,6 +1196,7 @@ Detailed references live in [`docs/`](docs/):
 - [`docs/api.md`](docs/api.md) — every option, method and type
 - [`docs/recipes.md`](docs/recipes.md) — auth, pagination, uploads, concurrency, edge
 - [`docs/query.md`](docs/query.md) — the query layer: caching, mutations, pagination, persistence
+- [`docs/react.md`](docs/react.md) — React hooks
 - [`docs/SPEC.md`](docs/SPEC.md) — the original product specification
 
 ### Exports at a glance
@@ -1233,8 +1261,10 @@ Things worth knowing before you adopt it:
   [Upload and download progress](#upload-and-download-progress).
 - **Core caching is transport-level.** For UI-level concerns — observers,
   window-focus refetch, mutations, optimistic updates — use
-  [`celero/query`](docs/query.md). It has no framework bindings yet, so a React
-  hook is still yours to write (on top of `qc.observe`).
+  [`celero/query`](docs/query.md), with React hooks in
+  [`celero/react`](docs/react.md). There are no Vue or Svelte bindings; the
+  seam for them is `queryClient.watchQuery()`.
+- **No suspense or devtools UI.**
 - **The cache is per-process.** The default store is in-memory and is not
   shared between server instances. Supply your own `CacheStore` for that.
 - **Mutations do not invalidate the cache automatically.** Call

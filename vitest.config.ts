@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: "node",
     // React hook tests opt into jsdom with a per-file pragma.
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],

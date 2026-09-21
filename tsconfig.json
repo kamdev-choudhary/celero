@@ -17,6 +17,7 @@
     "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "jsx": "react-jsx",
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },

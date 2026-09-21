@@ -122,5 +122,15 @@
     "react": {
       "optional": true
     }
+  },
+  "typesVersions": {
+    "*": {
+      "query": [
+        "./dist/query.d.ts"
+      ],
+      "react": [
+        "./dist/react.d.ts"
+      ]
+    }
   }
 }

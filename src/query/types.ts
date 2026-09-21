@@ -180,7 +180,13 @@ export interface MutationState<TData = unknown, TError = unknown, TVariables = u
   error: TError | undefined;
   variables: TVariables | undefined;
   submittedAt: number;
+  /** True when `status === "idle"` — never run, or reset. */
+  isIdle: boolean;
   isPending: boolean;
+  /** True when `status === "success"`. */
+  isSuccess: boolean;
+  /** True when `status === "error"`. */
+  isError: boolean;
   /** True while the mutation is queued waiting for connectivity. */
   isPaused: boolean;
 }
