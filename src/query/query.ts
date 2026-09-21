@@ -66,6 +66,16 @@ export class Query<TData = unknown, TError = unknown> {
     this.#recomputeDerived();
   }
 
+  /**
+   * False for a slot that only holds data written directly into the cache.
+   *
+   * `setQueryData` and `hydrate` create entries with no real fetcher;
+   * refetching one can only fail, so bulk operations skip it.
+   */
+  get isFetchable(): boolean {
+    return (this.options.queryFn as { noFetcher?: boolean }).noFetcher !== true;
+  }
+
   get observerCount(): number {
     return this.#observers.size;
   }
@@ -216,7 +226,7 @@ export class Query<TData = unknown, TError = unknown> {
 
     this.#setState({ fetchStatus: "fetching", failureCount: 0 });
 
-    this.#promise = this.#run(controller.signal)
+    const promise = this.#run(controller.signal)
       .then((raw) => {
         if (controller.signal.aborted) return raw;
         const data =
@@ -245,11 +255,15 @@ export class Query<TData = unknown, TError = unknown> {
         throw error;
       })
       .finally(() => {
-        this.#promise = undefined;
+        // Guarded: cancelling and refetching means an older attempt can settle
+        // after a newer one started, and clearing unconditionally would strand
+        // the new flight so the next caller opened a third request.
+        if (this.#promise === promise) this.#promise = undefined;
         if (this.#controller === controller) this.#controller = undefined;
       });
 
-    return this.#promise;
+    this.#promise = promise;
+    return promise;
   }
 
   /** Runs the query function, retrying per the shared policy. */

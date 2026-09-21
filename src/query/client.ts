@@ -1,3 +1,4 @@
+import { ConfigError } from "../errors.js";
 import {
   NO_MORE_PAGES,
   hasNextPage,
@@ -228,14 +229,16 @@ export class QueryClient {
    * function that explains itself if anything ever tries to fetch it.
    */
   #placeholder(key: QueryKey): Query<unknown, unknown> {
-    return this.#resolve<unknown, unknown>({
-      queryKey: key,
-      queryFn: () => {
-        throw new Error(
-          `No query function registered for ${hashKey(key)}. Fetch or observe this key before refetching it.`,
-        );
-      },
-    });
+    const queryFn = () => {
+      throw new ConfigError(
+        `No query function registered for ${hashKey(key)}. Fetch or observe this key before refetching it.`,
+      );
+    };
+    // Marked so bulk refetches skip it; retrying a guaranteed failure three
+    // times with backoff is the opposite of helpful.
+    (queryFn as { noFetcher?: boolean }).noFetcher = true;
+
+    return this.#resolve<unknown, unknown>({ queryKey: key, queryFn, retry: false });
   }
 
   /** Reads cached data without fetching. */
@@ -376,7 +379,9 @@ export class QueryClient {
     for (const query of matched) query.invalidate();
 
     await Promise.all(
-      matched.filter((query) => query.isActive).map((query) => query.fetch().catch(() => undefined)),
+      matched
+        .filter((query) => query.isActive && query.isFetchable)
+        .map((query) => query.fetch().catch(() => undefined)),
     );
 
     this.#broadcast({ type: "invalidate", filters: Array.isArray(filters) ? filters : undefined });
@@ -384,7 +389,11 @@ export class QueryClient {
 
   /** Refetches matching queries immediately, watched or not. */
   async refetchQueries(filters?: QueryFilters | QueryKey): Promise<void> {
-    await Promise.all(this.#match(filters).map((query) => query.fetch().catch(() => undefined)));
+    await Promise.all(
+      this.#match(filters)
+        .filter((query) => query.isFetchable)
+        .map((query) => query.fetch().catch(() => undefined)),
+    );
   }
 
   /** Aborts in-flight fetches for matching queries, keeping their data. */

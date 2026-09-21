@@ -26,8 +26,19 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
   readonly #options: MutationOptions<TData, TError, TVariables, TContext>;
   readonly #listeners = new Set<(state: MutationState<TData, TError, TVariables>) => void>();
   #controller: AbortController | undefined;
-  /** Set while this mutation is waiting for the network to return. */
-  #paused: { variables: TVariables } | undefined;
+  /**
+   * Set while this mutation waits for the network.
+   *
+   * The original caller's settlers are kept so their promise resolves when the
+   * mutation is finally replayed, instead of hanging for the page's lifetime.
+   */
+  #paused:
+    | {
+        variables: TVariables;
+        resolve: (value: TData) => void;
+        reject: (error: unknown) => void;
+      }
+    | undefined;
 
   constructor(options: MutationOptions<TData, TError, TVariables, TContext>) {
     this.#options = options;
@@ -70,12 +81,20 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     return this.#paused !== undefined;
   }
 
-  /** Retries a mutation that was paused while offline. */
+  /** Replays a mutation that was paused while offline. */
   async resume(): Promise<TData> {
     const paused = this.#paused;
     if (!paused) throw new Error("This mutation is not paused");
     this.#paused = undefined;
-    return this.mutate(paused.variables);
+
+    try {
+      const data = await this.mutate(paused.variables);
+      paused.resolve(data);
+      return data;
+    } catch (error) {
+      paused.reject(error);
+      throw error;
+    }
   }
 
   async mutate(variables: TVariables): Promise<TData> {
@@ -83,10 +102,9 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     // reports a failure the user can do nothing about. Queue it instead.
     const networkMode = this.#options.networkMode ?? "online";
     if (networkMode === "online" && !isOnline()) {
-      this.#paused = { variables };
-      this.#setState({ status: "pending", variables, submittedAt: Date.now() });
-      return new Promise<TData>(() => {
-        // Settles when resumePausedMutations() replays it.
+      return new Promise<TData>((resolve, reject) => {
+        this.#paused = { variables, resolve, reject };
+        this.#setState({ status: "pending", variables, submittedAt: Date.now() });
       });
     }
 

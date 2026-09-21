@@ -95,8 +95,8 @@ export class QueryObserver<TData = unknown, TError = unknown> {
 
     this.#startInterval();
 
-    if (this.#options.enabled !== false && this.#options.refetchOnMount !== false) {
-      if (this.#query.isStale()) void this.#refetchQuietly();
+    if (this.#options.refetchOnMount !== false && this.#query.isStale()) {
+      void this.#refetchQuietly();
     }
 
     this.#publish();
@@ -131,8 +131,17 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     }
   }
 
+  /** True when automatic fetching is permitted for this observer. */
+  #enabled(): boolean {
+    return this.#options.enabled !== false;
+  }
+
   /** A background refetch whose rejection is reflected in state, not thrown. */
   async #refetchQuietly(): Promise<void> {
+    // Checked here rather than at each call site, so no automatic trigger —
+    // focus, reconnect, interval or mount — can fetch a disabled query.
+    if (!this.#enabled()) return;
+
     try {
       await this.#query.fetch(this.#options);
     } catch {
@@ -198,6 +207,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
   setOptions(options: QueryOptions<TData, TError, unknown>): void {
     const keyChanged = hashKey(options.queryKey) !== this.#query.hash;
     const intervalChanged = options.refetchInterval !== this.#options.refetchInterval;
+    const wasDisabled = !this.#enabled();
     const wasActive = this.#listeners.size > 0;
     this.#options = options;
 
@@ -214,6 +224,13 @@ export class QueryObserver<TData = unknown, TError = unknown> {
       this.#stopInterval();
       this.#startInterval();
     }
+
+    // Enabling a query is a request to run it — the dependent-query pattern,
+    // where `enabled` waits on some other value, depends on this.
+    if (wasActive && wasDisabled && this.#enabled() && this.#query.isStale()) {
+      void this.#refetchQuietly();
+    }
+
     this.#publish();
   }
 
