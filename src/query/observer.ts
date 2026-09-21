@@ -193,9 +193,9 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     for (const listener of this.#listeners) listener(this.#view);
   }
 
-  /** Forces a fetch regardless of staleness. */
+  /** Forces a fetch that supersedes anything already in flight. */
   refetch(): Promise<TData> {
-    return this.#query.fetch(this.#options);
+    return this.#query.refetch(this.#options);
   }
 
   /**

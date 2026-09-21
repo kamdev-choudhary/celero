@@ -381,7 +381,7 @@ export class QueryClient {
     await Promise.all(
       matched
         .filter((query) => query.isActive && query.isFetchable)
-        .map((query) => query.fetch().catch(() => undefined)),
+        .map((query) => query.refetch().catch(() => undefined)),
     );
 
     this.#broadcast({ type: "invalidate", filters: Array.isArray(filters) ? filters : undefined });
@@ -392,7 +392,7 @@ export class QueryClient {
     await Promise.all(
       this.#match(filters)
         .filter((query) => query.isFetchable)
-        .map((query) => query.fetch().catch(() => undefined)),
+        .map((query) => query.refetch().catch(() => undefined)),
     );
   }
 

@@ -4,8 +4,8 @@ import { onlineManager, focusManager } from "../src/query/focus.js";
 
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 
-describe("PROBE", () => {
-  it("G: flipping enabled false -> true triggers a fetch", async () => {
+describe("query regressions", () => {
+  it("flipping enabled false -> true triggers a fetch", async () => {
     const qc = new QueryClient();
     const queryFn = vi.fn(async () => "data");
 
@@ -20,7 +20,7 @@ describe("PROBE", () => {
     handle.unsubscribe();
   });
 
-  it("E: a disabled query does not refetch on window focus", async () => {
+  it("a disabled query does not refetch on window focus", async () => {
     const qc = new QueryClient();
     const queryFn = vi.fn(async () => "data");
 
@@ -35,7 +35,7 @@ describe("PROBE", () => {
     handle.unsubscribe();
   });
 
-  it("B: a settled old fetch does not clear a newer in-flight one", async () => {
+  it("a settled old fetch does not clear a newer in-flight one", async () => {
     const qc = new QueryClient();
     let calls = 0;
     const gates: Array<() => void> = [];
@@ -67,7 +67,7 @@ describe("PROBE", () => {
     gates.forEach((g) => g());
   });
 
-  it("K: a mutation paused offline settles once resumed", async () => {
+  it("a mutation paused offline settles once resumed", async () => {
     const qc = new QueryClient();
     const mutationFn = vi.fn(async (n: number) => n * 2);
 
@@ -86,7 +86,7 @@ describe("PROBE", () => {
     expect(settled).toBe(42);
   });
 
-  it("A: refetchQueries does not error prefilled cache entries", async () => {
+  it("refetchQueries does not error prefilled cache entries", async () => {
     const qc = new QueryClient();
     qc.setQueryData(["prefilled"], { id: 1 });
 

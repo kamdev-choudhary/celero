@@ -266,6 +266,21 @@ export class Query<TData = unknown, TError = unknown> {
     return promise;
   }
 
+  /**
+   * Starts a fetch guaranteed to be newer than anything already in flight.
+   *
+   * `fetch()` joins an existing request, which is right for deduplication but
+   * wrong after an invalidation: a read that started before a write landed
+   * returns pre-write data, and joining it would cache that as fresh. Waiting
+   * for the stale attempt to finish costs one round trip and guarantees the
+   * result reflects the invalidation.
+   */
+  async refetch(options?: QueryOptions<TData, TError, unknown>): Promise<TData> {
+    const inFlight = this.#promise;
+    if (inFlight) await inFlight.catch(() => undefined);
+    return this.fetch(options);
+  }
+
   /** Runs the query function, retrying per the shared policy. */
   #run(signal: AbortSignal): Promise<TData> {
     return withRetry<TData, TError>(

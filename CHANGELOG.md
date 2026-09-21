@@ -82,6 +82,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a query or mutation before its function started would hang
   forever: the already-aborted signal meant an `abort` listener registered
   inside the function never fired. `withRetry` now checks before running.
+- **Invalidating a query mid-flight returned pre-invalidation data.**
+  `invalidateQueries` joined the request already running — which, after a
+  mutation, is a read that started before the write landed — and cached that
+  stale result as fresh. Invalidation and `refetchQueries` now supersede
+  in-flight requests.
+- **A disabled query still refetched** on window focus, reconnect and interval;
+  `enabled` only gated the initial fetch.
+- **Flipping `enabled` from false to true never fetched**, breaking the
+  dependent-query pattern where a query waits on another value.
+- **A cancelled-then-restarted fetch could strand the new request.** The old
+  attempt's cleanup cleared the in-flight promise unconditionally, so the next
+  caller opened a third request instead of joining the second.
+- **A mutation paused offline never settled.** Its promise was returned with no
+  settlers kept, so the original caller hung forever even after
+  `resumePausedMutations()` replayed it.
+- **`refetchQueries()` errored prefilled cache entries.** Slots created by
+  `setQueryData` or `hydrate` have no real fetcher, and were retried three
+  times with exponential backoff before failing. They are now skipped.
 - `useIsMutating` never updated. It subscribed to the query cache channel, but
   mutations are not cache entries and emit no events there. Added a separate
   mutation channel (`subscribeMutations`).

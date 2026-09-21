@@ -11,8 +11,8 @@ const wrap = (client: QueryClient) => ({ children }: { children?: React.ReactNod
   <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 
-describe("PROBE", () => {
-  it("H: dependent query runs once its dependency arrives", async () => {
+describe("react regressions", () => {
+  it("dependent query runs once its dependency arrives", async () => {
     const client = new QueryClient();
     const detailFn = vi.fn(async () => "detail");
 
@@ -40,7 +40,7 @@ describe("PROBE", () => {
     await waitFor(() => expect(screen.getByText("detail")).toBeTruthy());
   });
 
-  it("I: invalidating mid-flight yields fresh data, not the stale in-flight result", async () => {
+  it("invalidating mid-flight yields fresh data, not the stale in-flight result", async () => {
     const client = new QueryClient();
     let version = 0;
     const gates: Array<() => void> = [];
@@ -66,7 +66,7 @@ describe("PROBE", () => {
     handle.unsubscribe();
   });
 
-  it("J: refetch works even while the query is disabled", async () => {
+  it("refetch works even while the query is disabled", async () => {
     const client = new QueryClient();
     const queryFn = vi.fn(async () => "forced");
 
@@ -80,7 +80,7 @@ describe("PROBE", () => {
     handle.unsubscribe();
   });
 
-  it("L: keepPreviousData does not leak the old key's data after the new one loads", async () => {
+  it("keepPreviousData does not leak the old key's data after the new one loads", async () => {
     const client = new QueryClient();
     const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => `page-${queryKey[1]}`);
 
