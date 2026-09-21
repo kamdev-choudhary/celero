@@ -1,14 +1,10 @@
-# FetchFlow — Basic Product Specification
+# fetchflow — Basic Product Specification
 
 ## 1. Project
 
-Build an npm package called:
-
-@fetchflow/core
-
 Project name:
 
-FetchFlow
+fetchflow
 
 Tagline:
 
@@ -18,7 +14,7 @@ Production networking, built on Fetch.
 
 ## 2. Main Idea
 
-FetchFlow is a modern, lightweight HTTP client built on top of native JavaScript `fetch()`.
+fetchflow is a modern, lightweight HTTP client built on top of native JavaScript `fetch()`.
 
 The goal is to provide the features developers commonly have to implement themselves when using raw Fetch.
 
@@ -52,12 +48,13 @@ Do NOT use Axios internally.
 The simplest usage should look like:
 
 ```ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "fetchflow";
 
 const api = createClient({
-  baseURL: "https://api.example.com"
+  baseURL: "https://api.example.com",
 });
 
 const response = await api.get<User>("/users/123");
 
 console.log(response.data);
+```

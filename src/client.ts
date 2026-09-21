@@ -6,7 +6,7 @@ import { mergeHeaders } from "./core/headers.js";
 import { buildURL } from "./core/url.js";
 import type {
   ClientOptions,
-  FetchFlowClient,
+  fetchflowClient,
   FetchFlowResponse,
   FetchLike,
   RequestOptions,
@@ -80,7 +80,7 @@ function build(
   defaults: ClientOptions,
   requestInterceptors: InterceptorRegistry<ResolvedRequest>,
   responseInterceptors: InterceptorRegistry<FetchFlowResponse>,
-): FetchFlowClient {
+): fetchflowClient {
   async function request<T>(
     url: string,
     options: RequestOptions<T> = {},
@@ -126,7 +126,7 @@ function build(
     post: withBody("POST"),
     put: withBody("PUT"),
     patch: withBody("PATCH"),
-    extend(overrides: ClientOptions = {}): FetchFlowClient {
+    extend(overrides: ClientOptions = {}): fetchflowClient {
       // Interceptors are copied, not shared: a child never mutates its parent.
       return build(
         mergeOptions(defaults, overrides),
@@ -154,7 +154,7 @@ function build(
  * const { data } = await api.get<User>("/users/123");
  * ```
  */
-export function createClient(options: ClientOptions = {}): FetchFlowClient {
+export function createClient(options: ClientOptions = {}): fetchflowClient {
   return build(
     mergeOptions({}, options),
     new InterceptorRegistry<ResolvedRequest>(),
@@ -168,4 +168,4 @@ export function createClient(options: ClientOptions = {}): FetchFlowClient {
  * Prefer {@link createClient} anywhere you send more than a couple of requests:
  * shared defaults and interceptors are the point of the library.
  */
-export const fetchFlow: FetchFlowClient = createClient();
+export const fetchFlow: fetchflowClient = createClient();

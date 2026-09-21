@@ -44,10 +44,7 @@ export type QueryValue =
   | ReadonlyArray<string | number | boolean | Date | null | undefined>;
 
 /** Query parameters accepted by {@link RequestOptions.params}. */
-export type QueryParams =
-  | Record<string, QueryValue>
-  | URLSearchParams
-  | string;
+export type QueryParams = Record<string, QueryValue> | URLSearchParams | string;
 
 /** Header bag accepted anywhere headers can be supplied. */
 export type HeadersInit_ =
@@ -111,7 +108,10 @@ export interface RequestOptions<T = unknown> {
   validateStatus?: ((status: number) => boolean) | null;
 
   /** Transforms the body after serialization but before dispatch. */
-  transformRequest?: (body: BodyInit | undefined, request: ResolvedRequest) => BodyInit | undefined;
+  transformRequest?: (
+    body: BodyInit | undefined,
+    request: ResolvedRequest,
+  ) => BodyInit | undefined;
 
   /** Transforms the parsed body before it is handed back as `response.data`. */
   transformResponse?: (data: unknown, response: Response) => T | Promise<T>;
@@ -252,7 +252,7 @@ export interface InterceptorManager<V> {
 }
 
 /** The HTTP client returned by {@link createClient}. */
-export interface FetchFlowClient {
+export interface fetchflowClient {
   /** Options this client was created with, after normalization. */
   readonly defaults: ClientOptions;
 
@@ -268,18 +268,42 @@ export interface FetchFlowClient {
     options?: RequestOptions<T>,
   ): Promise<FetchFlowResponse<T>>;
 
-  get<T = unknown>(url: string, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
-  delete<T = unknown>(url: string, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
-  head<T = unknown>(url: string, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
-  options<T = unknown>(url: string, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
+  get<T = unknown>(
+    url: string,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
+  delete<T = unknown>(
+    url: string,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
+  head<T = unknown>(
+    url: string,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
+  options<T = unknown>(
+    url: string,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
 
-  post<T = unknown>(url: string, body?: unknown, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
-  put<T = unknown>(url: string, body?: unknown, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
-  patch<T = unknown>(url: string, body?: unknown, options?: RequestOptions<T>): Promise<FetchFlowResponse<T>>;
+  post<T = unknown>(
+    url: string,
+    body?: unknown,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
+  put<T = unknown>(
+    url: string,
+    body?: unknown,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
+  patch<T = unknown>(
+    url: string,
+    body?: unknown,
+    options?: RequestOptions<T>,
+  ): Promise<FetchFlowResponse<T>>;
 
   /**
    * Creates a child client that inherits this client's defaults and
    * interceptors, with the given overrides applied on top.
    */
-  extend(options?: ClientOptions): FetchFlowClient;
+  extend(options?: ClientOptions): fetchflowClient;
 }

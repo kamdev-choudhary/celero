@@ -32,14 +32,19 @@ export {
   parseRetryAfter,
 } from "./core/retry.js";
 
-export { buildURL, isAbsoluteURL, joinURL, toSearchParams } from "./core/url.js";
+export {
+  buildURL,
+  isAbsoluteURL,
+  joinURL,
+  toSearchParams,
+} from "./core/url.js";
 export { mergeHeaders, normalizeHeaders } from "./core/headers.js";
 export { defaultValidateStatus, mergeOptions } from "./core/config.js";
 
 export type {
   ArrayFormat,
   ClientOptions,
-  FetchFlowClient,
+  fetchflowClient,
   FetchFlowResponse,
   FetchLike,
   HeadersInit_ as HeadersInput,
