@@ -28,15 +28,15 @@
     "edge"
   ],
   "license": "MIT",
-  "author": "kamdev-bharatai",
+  "author": "kamdev-choudhary",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kamdev-bharatai/fetchly.git"
+    "url": "git+https://github.com/kamdev-choudhary/fetchly.git"
   },
   "bugs": {
-    "url": "https://github.com/kamdev-bharatai/fetchly/issues"
+    "url": "https://github.com/kamdev-choudhary/fetchly/issues"
   },
-  "homepage": "https://github.com/kamdev-bharatai/fetchly#readme",
+  "homepage": "https://github.com/kamdev-choudhary/fetchly#readme",
   "type": "module",
   "sideEffects": false,
   "engines": {
