@@ -3,29 +3,34 @@
   "version": "0.2.4",
   "description": "Swift, production-grade HTTP for JavaScript. TypeScript-first fetch client with retries, circuit breaker, caching, deduplication, SSE/NDJSON streaming, schema validation and typed errors. Zero dependencies.",
   "keywords": [
-    "http",
-    "http-client",
-    "fetch",
-    "rest",
     "api-client",
     "axios",
-    "retry",
-    "circuit-breaker",
     "cache",
-    "stale-while-revalidate",
+    "circuit-breaker",
     "dedupe",
-    "sse",
-    "server-sent-events",
-    "ndjson",
-    "streaming",
-    "zod",
-    "standard-schema",
-    "validation",
-    "timeout",
+    "edge",
+    "fetch",
+    "hooks",
+    "http",
+    "http-client",
     "interceptors",
-    "typescript",
     "isomorphic",
-    "edge"
+    "ndjson",
+    "query",
+    "react",
+    "rest",
+    "retry",
+    "server-sent-events",
+    "sse",
+    "stale-while-revalidate",
+    "standard-schema",
+    "streaming",
+    "tanstack",
+    "timeout",
+    "typescript",
+    "usequery",
+    "validation",
+    "zod"
   ],
   "license": "MIT",
   "author": "kamdev-choudhary",
@@ -69,7 +74,17 @@
         "default": "./dist/query.cjs"
       }
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./react": {
+      "import": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "require": {
+        "types": "./dist/react.d.cts",
+        "default": "./dist/react.cjs"
+      }
+    }
   },
   "scripts": {
     "build": "tsdown",
@@ -83,9 +98,15 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "@vitest/coverage-v8": "^5.0.1",
+    "jsdom": "^30.1.0",
     "publint": "^0.3.24",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "tsdown": "^0.23.0",
     "typescript": "^6.0.3",
     "vitest": "^5.0.1",
@@ -93,5 +114,13 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

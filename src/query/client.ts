@@ -297,12 +297,30 @@ export class QueryClient {
     options: QueryOptions<TData, TError, unknown>,
     listener: (state: ObserverState<TData, TError>) => void,
   ): QueryObserverHandle<TData, TError> {
-    const observer = new QueryObserver<TData, TError>(
-      this.#merge(options),
-      (next) => this.#resolve(next),
-      listener,
-    );
-    return observer.handle();
+    const observer = this.watchQuery(options);
+    const unsubscribe = observer.subscribe(listener);
+
+    return {
+      getState: () => observer.getState(),
+      refetch: () => observer.refetch(),
+      setOptions: (next) => observer.setOptions(this.#merge(next)),
+      unsubscribe: () => {
+        unsubscribe();
+        observer.destroy();
+      },
+    };
+  }
+
+  /**
+   * Creates an observer without activating it.
+   *
+   * Nothing is fetched until something subscribes, which is what lets a React
+   * hook build one during render without firing a request per render pass.
+   */
+  watchQuery<TData = unknown, TError = unknown>(
+    options: QueryOptions<TData, TError, unknown>,
+  ): QueryObserver<TData, TError> {
+    return new QueryObserver<TData, TError>(this.#merge(options), (next) => this.#resolve(next));
   }
 
   /* ---------------------------------------------------------------------- */

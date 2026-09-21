@@ -1,0 +1,68 @@
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { InfiniteQueryHandle, QueryClient } from "../query/client.js";
+import type { InfiniteData, InfiniteQueryOptions, QueryState } from "../query/types.js";
+import { useQueryClient } from "./context.js";
+
+/** What `useInfiniteQuery` returns. */
+export interface UseInfiniteQueryResult<TData = unknown, TPageParam = unknown>
+  extends Omit<QueryState<InfiniteData<TData, TPageParam>>, "data"> {
+  data: InfiniteData<TData, TPageParam> | undefined;
+  /** Loaded pages, or an empty array. */
+  pages: TData[];
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+  fetchNextPage: () => Promise<InfiniteData<TData, TPageParam>>;
+  fetchPreviousPage: () => Promise<InfiniteData<TData, TPageParam>>;
+  refetch: () => Promise<InfiniteData<TData, TPageParam>>;
+}
+
+export type UseInfiniteQueryOptions<
+  TData = unknown,
+  TError = unknown,
+  TPageParam = unknown,
+> = InfiniteQueryOptions<TData, TError, TPageParam> & { client?: QueryClient };
+
+/**
+ * Subscribes a component to a paginated resource.
+ *
+ * @example
+ * ```tsx
+ * const { pages, fetchNextPage, hasNextPage, isFetching } = useInfiniteQuery(feedOptions);
+ * ```
+ */
+export function useInfiniteQuery<TData = unknown, TError = unknown, TPageParam = unknown>(
+  options: UseInfiniteQueryOptions<TData, TError, TPageParam>,
+): UseInfiniteQueryResult<TData, TPageParam> {
+  const client = useQueryClient(options.client);
+
+  const [handle] = useState<InfiniteQueryHandle<TData, TPageParam>>(() =>
+    client.infiniteQuery(options),
+  );
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => handle.subscribe(() => onStoreChange()),
+    [handle],
+  );
+  // The query state object is replaced on every change, so its identity is a
+  // valid snapshot for `useSyncExternalStore`.
+  const getSnapshot = useCallback(() => handle.getState(), [handle]);
+
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  // Load the first page once mounted, not during render.
+  useEffect(() => {
+    if (options.enabled === false) return;
+    void handle.fetch().catch(() => undefined);
+  }, [handle, options.enabled]);
+
+  return {
+    ...state,
+    data: handle.data,
+    pages: handle.pages,
+    hasNextPage: handle.hasNextPage,
+    hasPreviousPage: handle.hasPreviousPage,
+    fetchNextPage: () => handle.fetchNextPage(),
+    fetchPreviousPage: () => handle.fetchPreviousPage(),
+    refetch: () => handle.refetch(),
+  };
+}

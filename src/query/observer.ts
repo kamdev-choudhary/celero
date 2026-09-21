@@ -1,8 +1,8 @@
+import { unref } from "../core/timer.js";
 import { focusManager, onlineManager } from "./focus.js";
 import { hashKey } from "./keys.js";
 import type { Query } from "./query.js";
 import type { QueryOptions, QueryState } from "./types.js";
-import { unref } from "../core/timer.js";
 
 /** The state an observer publishes, after `select` and placeholder handling. */
 export interface ObserverState<TData = unknown, TError = unknown>
@@ -12,26 +12,36 @@ export interface ObserverState<TData = unknown, TError = unknown>
 
 /** Controls returned alongside a subscription. */
 export interface QueryObserverHandle<TData = unknown, TError = unknown> {
-  /** Current published state. */
   getState(): ObserverState<TData, TError>;
-  /** Forces a fetch regardless of staleness. */
   refetch(): Promise<TData>;
-  /** Swaps options, including the key, without resubscribing. */
   setOptions(options: QueryOptions<TData, TError, unknown>): void;
-  /** Stops observing and releases timers. */
   unsubscribe(): void;
 }
 
 /**
- * Binds a listener to a query, handling everything that depends on *being
+ * Binds listeners to a query, handling everything that depends on *being
  * watched*: refetch on mount, on focus, on reconnect and on an interval, plus
  * placeholder and previous-data continuity when the key changes.
+ *
+ * Construction is deliberately side-effect free — nothing is fetched and
+ * nothing is attached until the first subscriber arrives. React renders can
+ * run twice, and a constructor that fetched would fetch twice with it.
  */
 export class QueryObserver<TData = unknown, TError = unknown> {
   #options: QueryOptions<TData, TError, unknown>;
   #query: Query<TData, TError>;
-  #listener: (state: ObserverState<TData, TError>) => void;
   #resolve: (options: QueryOptions<TData, TError, unknown>) => Query<TData, TError>;
+
+  readonly #listeners = new Set<(state: ObserverState<TData, TError>) => void>();
+
+  /**
+   * The published state, cached.
+   *
+   * `useSyncExternalStore` compares snapshots by identity and loops forever if
+   * a new object comes back every call, so this is recomputed only when the
+   * underlying state actually changes.
+   */
+  #view: ObserverState<TData, TError>;
 
   #unsubscribeQuery: (() => void) | undefined;
   #unsubscribeFocus: (() => void) | undefined;
@@ -40,23 +50,34 @@ export class QueryObserver<TData = unknown, TError = unknown> {
 
   /** Data from the previously observed key, for `keepPreviousData`. */
   #previousData: TData | undefined;
-  #active = true;
 
   constructor(
     options: QueryOptions<TData, TError, unknown>,
     resolve: (options: QueryOptions<TData, TError, unknown>) => Query<TData, TError>,
-    listener: (state: ObserverState<TData, TError>) => void,
   ) {
     this.#options = options;
     this.#resolve = resolve;
-    this.#listener = listener;
     this.#query = resolve(options);
-
-    this.#attach();
-    this.#onMount();
+    this.#view = this.#computeView();
   }
 
-  #attach(): void {
+  /** The current published state. Stable between changes. */
+  getState(): ObserverState<TData, TError> {
+    return this.#view;
+  }
+
+  /** Attaches a listener, activating the observer on the first one. */
+  subscribe(listener: (state: ObserverState<TData, TError>) => void): () => void {
+    this.#listeners.add(listener);
+    if (this.#listeners.size === 1) this.#activate();
+
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) this.#deactivate();
+    };
+  }
+
+  #activate(): void {
     this.#unsubscribeQuery = this.#query.subscribe(() => this.#publish());
 
     if (this.#options.refetchOnWindowFocus !== false) {
@@ -72,9 +93,15 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     }
 
     this.#startInterval();
+
+    if (this.#options.enabled !== false && this.#options.refetchOnMount !== false) {
+      if (this.#query.isStale()) void this.#refetchQuietly();
+    }
+
+    this.#publish();
   }
 
-  #detach(): void {
+  #deactivate(): void {
     this.#unsubscribeQuery?.();
     this.#unsubscribeFocus?.();
     this.#unsubscribeOnline?.();
@@ -88,10 +115,12 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     const interval = this.#options.refetchInterval;
     if (!interval || interval <= 0) return;
 
-    this.#intervalTimer = unref(setInterval(() => {
-      // Polling a backgrounded tab wastes the user's battery and quota.
-      if (focusManager.value && onlineManager.value) void this.#refetchQuietly();
-    }, interval));
+    this.#intervalTimer = unref(
+      setInterval(() => {
+        // Polling a backgrounded tab wastes the user's battery and quota.
+        if (focusManager.value && onlineManager.value) void this.#refetchQuietly();
+      }, interval),
+    );
   }
 
   #stopInterval(): void {
@@ -99,18 +128,6 @@ export class QueryObserver<TData = unknown, TError = unknown> {
       clearInterval(this.#intervalTimer);
       this.#intervalTimer = undefined;
     }
-  }
-
-  #onMount(): void {
-    if (this.#options.enabled === false) {
-      this.#publish();
-      return;
-    }
-
-    if (this.#options.refetchOnMount !== false && this.#query.isStale()) {
-      void this.#refetchQuietly();
-    }
-    this.#publish();
   }
 
   /** A background refetch whose rejection is reflected in state, not thrown. */
@@ -123,7 +140,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
   }
 
   /** Applies `select` and placeholder rules to the raw query state. */
-  #view(): ObserverState<TData, TError> {
+  #computeView(): ObserverState<TData, TError> {
     const state = this.#query.state;
     let data = state.data;
     let isPlaceholder = false;
@@ -143,33 +160,20 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     }
 
     const selected =
-      this.#options.select && data !== undefined
-        ? (this.#options.select(data) as TData)
-        : data;
+      this.#options.select && data !== undefined ? (this.#options.select(data) as TData) : data;
 
-    return {
-      ...state,
-      data: selected,
-      isPlaceholder,
-      // Placeholder content is never "loaded" data.
-      status: isPlaceholder && state.status === "pending" ? "pending" : state.status,
-    };
+    return { ...state, data: selected, isPlaceholder };
   }
 
   #publish(): void {
-    if (!this.#active) return;
-    const view = this.#view();
     if (this.#query.state.data !== undefined) this.#previousData = this.#query.state.data;
-    this.#listener(view);
+    this.#view = this.#computeView();
+    for (const listener of this.#listeners) listener(this.#view);
   }
 
-  handle(): QueryObserverHandle<TData, TError> {
-    return {
-      getState: () => this.#view(),
-      refetch: () => this.#query.fetch(this.#options),
-      setOptions: (options) => this.setOptions(options),
-      unsubscribe: () => this.unsubscribe(),
-    };
+  /** Forces a fetch regardless of staleness. */
+  refetch(): Promise<TData> {
+    return this.#query.fetch(this.#options);
   }
 
   /**
@@ -180,24 +184,38 @@ export class QueryObserver<TData = unknown, TError = unknown> {
    */
   setOptions(options: QueryOptions<TData, TError, unknown>): void {
     const keyChanged = hashKey(options.queryKey) !== this.#query.hash;
+    const wasActive = this.#listeners.size > 0;
     this.#options = options;
 
     if (keyChanged) {
       if (this.#query.state.data !== undefined) this.#previousData = this.#query.state.data;
-      this.#detach();
+      if (wasActive) this.#deactivate();
       this.#query = this.#resolve(options);
-      this.#attach();
-      this.#onMount();
+      if (wasActive) this.#activate();
+      else this.#view = this.#computeView();
       return;
     }
 
-    this.#stopInterval();
-    this.#startInterval();
+    if (wasActive) {
+      this.#stopInterval();
+      this.#startInterval();
+    }
     this.#publish();
   }
 
-  unsubscribe(): void {
-    this.#active = false;
-    this.#detach();
+  /** Detaches everything. */
+  destroy(): void {
+    this.#listeners.clear();
+    this.#deactivate();
+  }
+
+  /** The handle shape returned by `client.observe()`. */
+  handle(): QueryObserverHandle<TData, TError> {
+    return {
+      getState: () => this.getState(),
+      refetch: () => this.refetch(),
+      setOptions: (options) => this.setOptions(options),
+      unsubscribe: () => this.destroy(),
+    };
   }
 }
