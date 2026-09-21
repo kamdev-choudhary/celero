@@ -6,6 +6,9 @@ Patterns for real applications. Each one is self-contained.
 - [Bearer auth with token refresh](#bearer-auth-with-token-refresh)
 - [Request IDs and tracing](#request-ids-and-tracing)
 - [Runtime validation](#runtime-validation)
+- [Streaming an LLM response](#streaming-an-llm-response)
+- [Caching a config endpoint](#caching-a-config-endpoint)
+- [Surviving an outage](#surviving-an-outage)
 - [Pagination](#pagination)
 - [File upload](#file-upload)
 - [Streaming a download](#streaming-a-download)
@@ -141,32 +144,226 @@ api.interceptors.response.use((response) => {
 
 ## Runtime validation
 
-`<T>` is an assertion. When the payload is untrusted, validate in
-`transformResponse` so `response.data` is genuinely what it claims.
+`<T>` is an assertion. When the payload is untrusted, pass a schema — any
+[Standard Schema](https://standardschema.dev) library works — and get
+validation *and* inference in one step.
 
 ```ts
 import { z } from "zod";
 
-const User = z.object({ id: z.string(), name: z.string(), email: z.string() });
+const User = z.object({ id: z.string(), name: z.string(), email: z.email() });
 
-const { data } = await api.get("/users/1", {
-  transformResponse: (raw) => User.parse(raw),
-});
-// data is fully validated
+const { data } = await api.get("/users/1", { schema: User });
+//      ^? { id: string; name: string; email: string }
 ```
 
-Client-wide, with a helper that keeps the types:
+Define the schema once and reuse it as the source of truth for the type:
 
 ```ts
-function validated<S extends z.ZodTypeAny>(schema: S) {
-  return { transformResponse: (raw: unknown) => schema.parse(raw) as z.infer<S> };
-}
+export const User = z.object({ id: z.string(), name: z.string() });
+export type User = z.infer<typeof User>;
 
-const { data } = await api.get("/users/1", validated(User));
+export async function getUser(id: string): Promise<User> {
+  const { data } = await api.get("/users/:id", {
+    pathParams: { id },
+    schema: User,
+  });
+  return data;
+}
 ```
 
-A validation failure throws the schema library's own error, not a
-`CeleroError` — handle it separately if that matters.
+A mismatch throws `ParseError`, so it lands in the same `catch` as any other
+bad response rather than as a separate error family:
+
+```ts
+try {
+  await getUser("1");
+} catch (error) {
+  if (isParseError(error)) {
+    logger.error("API contract broken", { message: error.message });
+  }
+}
+```
+
+Validation runs after `transformResponse`, so unwrap first and validate the
+inside:
+
+```ts
+const api = createClient({
+  transformResponse: (raw) => (raw as { data: unknown }).data,
+});
+await api.get("/users/1", { schema: User }); // validates the unwrapped object
+```
+
+---
+
+## Streaming an LLM response
+
+Token streaming over SSE, the shape every major model API uses:
+
+```ts
+const { data: events } = await api.sse("/v1/chat/completions", {
+  method: "POST",
+  body: {
+    model: "claude-sonnet-5",
+    messages: [{ role: "user", content: prompt }],
+    stream: true,
+  },
+  headers: { accept: "text/event-stream" },
+});
+
+let answer = "";
+for await (const event of events) {
+  if (event.data === "[DONE]") break;
+
+  const chunk = JSON.parse(event.data) as { delta?: { text?: string } };
+  const text = chunk.delta?.text;
+  if (text) {
+    answer += text;
+    onToken(text);
+  }
+}
+```
+
+Cancel mid-stream by aborting; breaking out of the loop also closes it:
+
+```ts
+const controller = new AbortController();
+const { data } = await api.sse("/v1/chat/completions", {
+  method: "POST",
+  body: { stream: true },
+  signal: controller.signal,
+});
+
+stopButton.onclick = () => controller.abort();
+```
+
+Streaming a large export as NDJSON, one row at a time, without buffering:
+
+```ts
+const { data: rows } = await api.ndjson("/logs/export", { schema: LogLine });
+
+for await (const row of rows) {
+  await sink.write(row); // each row already validated
+}
+```
+
+---
+
+## Caching a config endpoint
+
+Config and feature flags are read constantly and change rarely — the ideal
+stale-while-revalidate case. Readers never wait, and the value is never more
+than a few minutes old:
+
+```ts
+const api = createClient({
+  baseURL: "https://api.example.com",
+  responseCache: {
+    ttl: 60_000,                   // fresh for a minute
+    staleWhileRevalidate: 600_000, // serve stale for 10 more while refreshing
+  },
+});
+
+export async function getFlags(): Promise<Flags> {
+  const { data } = await api.get<Flags>("/flags");
+  return data;
+}
+```
+
+After a write, invalidate explicitly — nothing happens automatically:
+
+```ts
+export async function updateUser(id: string, patch: Partial<User>) {
+  const { data } = await api.patch<User>("/users/:id", patch, { pathParams: { id } });
+  await api.cache.invalidate(`/users/${id}`);
+  return data;
+}
+```
+
+Invalidate a whole collection with a predicate:
+
+```ts
+await api.cache.invalidate((key) => key.includes("/users/"));
+```
+
+Persist the cache across reloads with a custom store:
+
+```ts
+const localStorageStore: CacheStore = {
+  get: (key) => {
+    const raw = localStorage.getItem(`celero:${key}`);
+    return raw ? (JSON.parse(raw) as CacheEntry) : undefined;
+  },
+  set: (key, entry) => localStorage.setItem(`celero:${key}`, JSON.stringify(entry)),
+  delete: (key) => localStorage.removeItem(`celero:${key}`),
+  clear: () => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("celero:")) localStorage.removeItem(key);
+    }
+  },
+  keys: () =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("celero:"))
+      .map((key) => key.slice("celero:".length)),
+};
+```
+
+Only serializable bodies survive a round trip through `JSON.stringify`, so keep
+persisted caching to JSON endpoints.
+
+---
+
+## Surviving an outage
+
+Retries, a breaker and a cache do different jobs, and together they degrade
+gracefully instead of amplifying the failure:
+
+```ts
+const api = createClient({
+  baseURL: "https://api.example.com",
+  timeout: 5_000,
+  retry: { attempts: 3 },   // ride out a blip
+  breaker: {                // stop hammering a service that is actually down
+    failureThreshold: 5,
+    resetTimeout: 30_000,
+    onStateChange: (state, key) => logger.warn("circuit", { state, key }),
+  },
+  responseCache: {          // keep serving something while it recovers
+    ttl: 30_000,
+    staleWhileRevalidate: 3_600_000,
+  },
+});
+```
+
+Without the breaker, three retries per caller multiply load on a dying service
+exactly when it can least afford it. With it, the first few failures trip the
+circuit and everything after fails instantly until a probe succeeds.
+
+Fall back explicitly when the circuit is open:
+
+```ts
+import { isCircuitOpenError, isHttpError } from "celero";
+
+async function getRecommendations(userId: string) {
+  try {
+    const { data } = await api.get("/recommendations", { params: { userId } });
+    return data;
+  } catch (error) {
+    if (isCircuitOpenError(error)) return popularFallback(); // degrade, do not fail
+    if (isHttpError(error) && error.status === 404) return [];
+    throw error;
+  }
+}
+```
+
+Dedup belongs here too: during an incident, retry storms and duplicate reads
+compound. Coalescing identical in-flight GETs cuts the load without any call
+site changing:
+
+```ts
+const api = createClient({ baseURL: "...", dedup: true });
+```
 
 ---
 
