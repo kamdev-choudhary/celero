@@ -1114,18 +1114,23 @@ nothing unless you import it:
 
 ```ts
 import { createClient } from "celero";
-import { QueryClient } from "celero/query";
+import { queryClient, queryOptions } from "celero/query";
 
 const api = createClient({ baseURL: "https://api.example.com" });
-const qc = new QueryClient();
 
-const user = await qc.fetchQuery({
-  queryKey: ["users", 1],
-  queryFn: ({ signal }) =>
-    api.get("/users/:id", { pathParams: { id: 1 }, signal }).then((r) => r.data),
-  staleTime: 30_000,
-});
+const userQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["users", id],
+    queryFn: ({ signal }) => api.get(`/users/${id}`, { signal }).then((r) => r.data),
+    staleTime: 30_000,
+  });
+
+const user = await queryClient.fetchQuery(userQuery("1"));
 ```
+
+A shared `queryClient` is ready to use — no `new QueryClient()` in every file.
+Configure it once with `configureQueryClient()`, or construct your own when you
+need isolation.
 
 It covers request caching, deduplication, stale-while-revalidate, background
 refetch, invalidation, optimistic updates, mutations, pagination, infinite

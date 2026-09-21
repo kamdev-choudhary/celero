@@ -33,6 +33,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A shared `queryClient`**, so a cache no longer has to be constructed in
+  every file. `configureQueryClient()` sets its defaults once at startup and
+  mutates the existing instance, so modules that already imported it see the
+  change. Construct a `QueryClient` directly when you need isolation.
+- **`queryOptions()` / `infiniteQueryOptions()` / `mutationOptions()`** —
+  identity helpers that keep a key and its fetcher defined together and fully
+  inferred, reusable across `fetchQuery`, `observe` and `invalidateQueries`.
+- **Structural sharing**, on by default. A refetch returning identical data
+  keeps its previous object references, so `===` checks and memoized components
+  survive it. Disable with `structuralSharing: false`.
+- **Offline support.** `networkMode` (`"online"` by default) pauses queries
+  rather than failing them while offline, queues mutations instead of sending
+  them, and `resumePausedMutations()` replays the queue.
+- **Batched notifications.** A burst of cache writes produces one notification
+  pass; `notifyManager.setScheduler` lets a framework binding supply its own.
+- **Cache API parity**: `getQueryState`, `getQueriesData`, `setQueriesData`,
+  `resetQueries`, `isFetching`, `isMutating`, `setDefaultOptions`,
+  `getDefaultOptions`, `setQueryDefaults` / `getQueryDefaults` (longest prefix
+  wins), and `subscribe()` for cache events — the hook devtools sit on.
 - **`celero/query` uses the ecosystem's names.** `key` → `queryKey`,
   `fn` → `queryFn`, mutations take `mutationFn`, and filters/predicates use
   `queryKey`. Anyone who has used a query library can read it without a

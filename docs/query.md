@@ -34,19 +34,67 @@ They compose, and neither requires the other.
 
 ## Quick start
 
-```ts
-const api = createClient({ baseURL: "https://api.example.com" });
-const qc = new QueryClient();
+A shared client is ready to use, so a cache does not have to be threaded
+through every module:
 
-const user = await qc.fetchQuery({
-  queryKey: ["users", 1],
-  queryFn: ({ signal }) => api.get("/users/:id", { pathParams: { id: 1 }, signal }).then((r) => r.data),
-  staleTime: 30_000,
+```ts
+import { createClient } from "celero";
+import { queryClient, queryOptions } from "celero/query";
+
+const api = createClient({ baseURL: "https://api.example.com" });
+
+const userQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["users", id],
+    queryFn: ({ signal }) => api.get(`/users/${id}`, { signal }).then((r) => r.data),
+    staleTime: 30_000,
+  });
+
+const user = await queryClient.fetchQuery(userQuery("1"));
+```
+
+Configure it once at startup:
+
+```ts
+import { configureQueryClient } from "celero/query";
+
+configureQueryClient({
+  queries: { staleTime: 30_000, gcTime: 600_000 },
+  broadcast: true,
 });
 ```
 
+`configureQueryClient` mutates the existing instance rather than replacing it,
+so modules that already imported `queryClient` see the change.
+
+Construct your own `new QueryClient()` when you need isolation — a per-request
+cache on a server, or a test that must not share state with its neighbours.
+
 Always thread `signal` into the request. That is what makes cancellation,
 `cancelQueries` and component unmounts actually abort the network call.
+
+---
+
+## Reusable query options
+
+`queryOptions` returns its argument unchanged; the value is entirely in
+inference. Defining the key and the fetcher together means a call site cannot
+pair the right key with the wrong function:
+
+```ts
+const userQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["users", id],
+    queryFn: ({ signal }) => api.get(`/users/${id}`, { signal }).then((r) => r.data),
+    staleTime: 30_000,
+  });
+
+await queryClient.fetchQuery(userQuery("1"));
+queryClient.observe(userQuery("1"), render);
+await queryClient.invalidateQueries({ queryKey: userQuery("1").queryKey });
+```
+
+`infiniteQueryOptions` and `mutationOptions` do the same for those.
 
 ---
 
@@ -265,6 +313,100 @@ qc.clear();
 `invalidateQueries` marks matches stale and refetches only the **watched** ones.
 Refetching data nothing is displaying would be a wasted request; it refreshes
 when something observes it again.
+
+---
+
+## Defaults
+
+```ts
+// Everywhere
+configureQueryClient({ queries: { staleTime: 30_000, retry: 2 } });
+
+// Everything under a key prefix; the longest match wins
+queryClient.setQueryDefaults(["users"], { staleTime: 60_000 });
+
+// One call site still wins over both
+await queryClient.fetchQuery({ ...userQuery("1"), staleTime: 0 });
+```
+
+---
+
+## Structural sharing
+
+A refetch that returns identical JSON produces a brand-new object graph, and a
+UI comparing by reference re-renders everything. Unchanged branches keep their
+previous references, so `===` checks and memoized components survive a refetch:
+
+```ts
+const first = queryClient.getQueryData(["users"]);
+await queryClient.refetchQuery(userQuery("1"));
+queryClient.getQueryData(["users"]) === first; // true, when nothing changed
+```
+
+On by default. Disable per query with `structuralSharing: false`.
+
+---
+
+## Offline behaviour
+
+```ts
+{ networkMode: "online" }       // default — wait rather than fail
+{ networkMode: "always" }       // ignore connectivity
+```
+
+While offline, a query moves to `fetchStatus: "paused"` instead of failing, and
+a mutation is queued rather than sent. Replay the queue when the network
+returns:
+
+```ts
+onlineManager.subscribe(() => {
+  if (isOnline()) void queryClient.resumePausedMutations();
+});
+```
+
+Sending a write you know cannot arrive just burns the retry budget and reports
+a failure the user can do nothing about.
+
+---
+
+## Inspecting the cache
+
+```ts
+queryClient.getQueryState(["users", 1]);        // full state
+queryClient.getQueriesData(["users"]);          // [[queryKey, data], …]
+queryClient.setQueriesData(["users"], updater); // write across a prefix
+queryClient.resetQueries(["users"]);            // discard data, unlike invalidate
+queryClient.isFetching();                       // global loading indicator
+queryClient.isMutating();
+queryClient.getAll();
+
+// Devtools and logging
+queryClient.subscribe((event) => {
+  console.log(event.type, event.queryKey); // "added" | "updated" | "removed"
+});
+```
+
+`invalidateQueries` keeps stale data visible while it refreshes.
+`resetQueries` throws it away — the right choice after signing out.
+
+Subscribing to cache events never keeps a query alive; only real observers do.
+
+---
+
+## Batched notifications
+
+A burst of cache writes produces one notification pass rather than one per
+write:
+
+```ts
+notifyManager.batch(() => {
+  queryClient.setQueryData(["a"], 1);
+  queryClient.setQueryData(["b"], 2);
+});
+```
+
+`setQueriesData`, `resetQueries` and invalidation batch internally. A framework
+binding can install its own scheduler with `notifyManager.setScheduler`.
 
 ---
 
