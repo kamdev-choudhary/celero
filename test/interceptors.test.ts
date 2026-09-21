@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createClient } from "../src/client.js";
 import { isHttpError } from "../src/errors.js";
-import type { FetchFlowResponse } from "../src/types.js";
+import type { CeleroResponse } from "../src/types.js";
 import { headerOf, jsonResponse, mockFetch } from "./helpers.js";
 
 describe("request interceptors", () => {
@@ -136,7 +136,7 @@ describe("response interceptors", () => {
     const api = createClient({ baseURL: "https://api.example.com", fetch });
 
     api.interceptors.response.use(undefined, () => {
-      return { data: { fallback: true } } as unknown as FetchFlowResponse;
+      return { data: { fallback: true } } as unknown as CeleroResponse;
     });
 
     const response = await api.get("/x");
@@ -145,7 +145,7 @@ describe("response interceptors", () => {
   });
 
   it("clear() removes every handler", async () => {
-    const handler = vi.fn((response: FetchFlowResponse) => response);
+    const handler = vi.fn((response: CeleroResponse) => response);
     const fetch = mockFetch(jsonResponse({}), jsonResponse({}));
     const api = createClient({ baseURL: "https://api.example.com", fetch });
 

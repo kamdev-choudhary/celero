@@ -59,14 +59,14 @@ describe("createClient", () => {
     const fetch = mockFetch(jsonResponse({}));
     const api = createClient({
       baseURL: "https://api.example.com",
-      headers: { authorization: "Bearer root", "x-client": "fetchflow" },
+      headers: { authorization: "Bearer root", "x-client": "celero" },
       fetch,
     });
 
     await api.get("/a", { headers: { Authorization: "Bearer override" } });
 
     expect(headerOf(fetch.calls[0]!, "authorization")).toBe("Bearer override");
-    expect(headerOf(fetch.calls[0]!, "x-client")).toBe("fetchflow");
+    expect(headerOf(fetch.calls[0]!, "x-client")).toBe("celero");
   });
 
   it("lets a request drop an inherited header", async () => {

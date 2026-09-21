@@ -1,5 +1,5 @@
-/** Reason attached to an abort raised by FetchFlow's own timeout. */
-export const TIMEOUT_REASON = Symbol.for("fetchflow.timeout");
+/** Reason attached to an abort raised by Celero's own timeout. */
+export const TIMEOUT_REASON = Symbol.for("celero.timeout");
 
 /** A composed abort signal plus the bookkeeping needed to tear it down. */
 export interface AbortHandle {

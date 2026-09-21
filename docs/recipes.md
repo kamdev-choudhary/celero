@@ -26,7 +26,7 @@ Keep the client private and export functions. Call sites never see HTTP.
 
 ```ts
 // api/client.ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "celero";
 
 export const client = createClient({
   baseURL: process.env.API_URL!,
@@ -69,7 +69,7 @@ expiry. The shared in-flight promise means a burst of 401s triggers exactly one
 refresh.
 
 ```ts
-import { createClient, isHttpError } from "@fetchflow/core";
+import { createClient, isHttpError } from "celero";
 
 const api = createClient({ baseURL: "https://api.example.com" });
 
@@ -166,7 +166,7 @@ const { data } = await api.get("/users/1", validated(User));
 ```
 
 A validation failure throws the schema library's own error, not a
-`FetchFlowError` — handle it separately if that matters.
+`CeleroError` — handle it separately if that matters.
 
 ---
 
@@ -207,7 +207,7 @@ async function* followCursor<T>(start: string) {
 
 ## File upload
 
-Pass `FormData` directly — FetchFlow leaves it alone so the runtime sets the
+Pass `FormData` directly — Celero leaves it alone so the runtime sets the
 multipart boundary.
 
 ```ts
@@ -253,7 +253,7 @@ to read.
 Typeahead: abort the previous request whenever a new keystroke arrives.
 
 ```ts
-import { isCanceledError } from "@fetchflow/core";
+import { isCanceledError } from "celero";
 
 let inFlight: AbortController | null = null;
 
@@ -414,7 +414,7 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
-    if (isFetchFlowError(error)) logger.error("http.failed", error.toJSON());
+    if (isCeleroError(error)) logger.error("http.failed", error.toJSON());
     throw error;
   },
 );
@@ -448,7 +448,7 @@ you can stash it on `meta`.
 Inject `fetch` rather than patching globals:
 
 ```ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "celero";
 
 function stubClient(...responses: Response[]) {
   let i = 0;

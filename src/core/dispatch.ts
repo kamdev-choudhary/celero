@@ -1,6 +1,6 @@
 import { CanceledError, HttpError, NetworkError, TimeoutError } from "../errors.js";
 import type {
-  FetchFlowResponse,
+  CeleroResponse,
   FetchLike,
   ResolvedRequest,
   RetryContext,
@@ -53,7 +53,7 @@ function buildInit(
   return init;
 }
 
-/** Turns a transport-level throw into the right FetchFlow error. */
+/** Turns a transport-level throw into the right Celero error. */
 function classifyDispatchError(
   cause: unknown,
   handle: AbortHandle,
@@ -71,7 +71,7 @@ function buildResponse<T>(
   response: Response,
   request: ResolvedRequest,
   ok: boolean,
-): FetchFlowResponse<T> {
+): CeleroResponse<T> {
   return {
     data,
     status: response.status,
@@ -118,7 +118,7 @@ async function waitBeforeRetry(
 export async function dispatch<T>(
   request: ResolvedRequest,
   fetchImpl: FetchLike,
-): Promise<FetchFlowResponse<T>> {
+): Promise<CeleroResponse<T>> {
   const options = request.options;
   const policy = resolveRetryOptions(options.retry);
   const timeout = options.timeout ?? 0;

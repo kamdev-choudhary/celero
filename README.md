@@ -1,6 +1,8 @@
-# FetchFlow
+# Celero
 
 **Production networking, built on Fetch.**
+
+*Celero* — from Latin *celer*, "swift."
 
 A TypeScript-first HTTP client that adds the things you always end up writing by
 hand around `fetch()` — base URLs, JSON encoding, query strings, timeouts,
@@ -8,11 +10,11 @@ retries with backoff, interceptors and typed errors — without pulling in a
 single runtime dependency.
 
 ```bash
-npm install @fetchflow/core
+npm install celero
 ```
 
 ```ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "celero";
 
 const api = createClient({
   baseURL: "https://api.example.com",
@@ -27,7 +29,7 @@ const { data } = await api.get<User>("/users/123");
 
 ## Table of contents
 
-- [Why FetchFlow](#why-fetchflow)
+- [Why Celero](#why-celero)
 - [Requirements](#requirements)
 - [Creating a client](#creating-a-client)
 - [Making requests](#making-requests)
@@ -49,16 +51,16 @@ const { data } = await api.get<User>("/users/123");
 
 ---
 
-## Why FetchFlow
+## Why Celero
 
 `fetch()` is the right primitive and the wrong ergonomic. Every codebase that
 uses it directly grows the same wrapper: a base URL, `JSON.stringify` on the way
 out, `res.json()` on the way back, an `if (!res.ok) throw` that loses the error
 body, an `AbortController` for timeouts, and a retry loop someone wrote at 2am.
 
-FetchFlow is that wrapper, written once and tested.
+Celero is that wrapper, written once and tested.
 
-| | Raw `fetch` | FetchFlow |
+| | Raw `fetch` | Celero |
 | --- | --- | --- |
 | Non-2xx | Resolves. You must check `res.ok` | Throws `HttpError` with the parsed error body |
 | JSON | `JSON.stringify` / `res.json()` by hand | Automatic in both directions |
@@ -94,7 +96,7 @@ own implementation — see [Testing](#testing).
 `createClient` takes the defaults every request from that client will inherit.
 
 ```ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "celero";
 
 const api = createClient({
   baseURL: "https://api.example.com/v1",
@@ -117,9 +119,9 @@ For a one-off request you do not want to build a client for, use the default
 export-style singleton:
 
 ```ts
-import { fetchFlow } from "@fetchflow/core";
+import { celero } from "celero";
 
-const { data } = await fetchFlow.get<Health>("https://api.example.com/health");
+const { data } = await celero.get<Health>("https://api.example.com/health");
 ```
 
 Prefer `createClient` for anything beyond a couple of calls — shared defaults
@@ -183,7 +185,7 @@ response.data.name; // string
 
 ## The response object
 
-Every successful call resolves to a `FetchFlowResponse<T>`:
+Every successful call resolves to a `CeleroResponse<T>`:
 
 ```ts
 const response = await api.get<User>("/users/1");
@@ -298,11 +300,11 @@ await api.get("/public", { headers: { authorization: null } });
 
 ## Error handling
 
-FetchFlow throws on failure instead of handing you a response to inspect. A
+Celero throws on failure instead of handing you a response to inspect. A
 non-2xx status is an error, and the parsed error body is on it:
 
 ```ts
-import { isHttpError } from "@fetchflow/core";
+import { isHttpError } from "celero";
 
 try {
   await api.get<User>("/users/999");
@@ -327,16 +329,16 @@ try {
 | `ParseError` | `ERR_PARSE` | The body could not be decoded as the requested type |
 | `ConfigError` | `ERR_CONFIG` | The request was unusable before dispatch |
 
-All six extend `FetchFlowError`, so one `catch` distinguishes "the request
+All six extend `CeleroError`, so one `catch` distinguishes "the request
 failed" from "my code threw":
 
 ```ts
-import { isFetchFlowError, ErrorCode } from "@fetchflow/core";
+import { isCeleroError, ErrorCode } from "celero";
 
 try {
   await api.get("/users");
 } catch (error) {
-  if (!isFetchFlowError(error)) throw error; // a real bug — let it surface
+  if (!isCeleroError(error)) throw error; // a real bug — let it surface
 
   switch (error.code) {
     case ErrorCode.HttpStatus: return showServerMessage(error);
@@ -349,7 +351,7 @@ try {
 ```
 
 Guards are exported for each: `isHttpError`, `isTimeoutError`, `isNetworkError`,
-`isCanceledError`, `isParseError`, `isFetchFlowError`.
+`isCanceledError`, `isParseError`, `isCeleroError`.
 
 Every error has a `toJSON()` producing a flat, log-friendly object:
 
@@ -682,7 +684,7 @@ const api = createClient({
 Inject a `fetch` implementation instead of patching globals:
 
 ```ts
-import { createClient } from "@fetchflow/core";
+import { createClient } from "celero";
 
 const api = createClient({
   baseURL: "https://api.example.com",
@@ -748,13 +750,13 @@ Detailed references live in [`docs/`](docs/):
 import {
   // client
   createClient,
-  fetchFlow,
+  celero,
 
   // errors
-  FetchFlowError, HttpError, TimeoutError,
+  CeleroError, HttpError, TimeoutError,
   NetworkError, CanceledError, ParseError, ConfigError,
   ErrorCode,
-  isFetchFlowError, isHttpError, isTimeoutError,
+  isCeleroError, isHttpError, isTimeoutError,
   isNetworkError, isCanceledError, isParseError,
 
   // building blocks, for custom pipelines
@@ -764,14 +766,14 @@ import {
   mergeOptions, defaultValidateStatus,
   computeBackoff, parseRetryAfter,
   DEFAULT_RETRY_METHODS, DEFAULT_RETRY_STATUS_CODES,
-} from "@fetchflow/core";
+} from "celero";
 
 import type {
-  ClientOptions, RequestOptions, FetchFlowClient, FetchFlowResponse,
+  ClientOptions, RequestOptions, CeleroClient, CeleroResponse,
   ResolvedRequest, RetryOptions, RetryContext,
   ResponseType, ArrayFormat, HttpMethod, QueryParams,
   FetchLike, Interceptor, InterceptorManager,
-} from "@fetchflow/core";
+} from "celero";
 ```
 
 ---

@@ -1,5 +1,5 @@
 /**
- * Public type surface for FetchFlow.
+ * Public type surface for Celero.
  *
  * Everything here is structural and runtime-agnostic: no Node, DOM-only or
  * bundler-specific types leak into the API.
@@ -164,7 +164,7 @@ export interface ResolvedRequest {
 }
 
 /** The result of a successful request. */
-export interface FetchFlowResponse<T = unknown> {
+export interface CeleroResponse<T = unknown> {
   /** The parsed response body. */
   data: T;
   /** HTTP status code. */
@@ -252,58 +252,58 @@ export interface InterceptorManager<V> {
 }
 
 /** The HTTP client returned by {@link createClient}. */
-export interface fetchflowClient {
+export interface celeroClient {
   /** Options this client was created with, after normalization. */
   readonly defaults: ClientOptions;
 
   /** Request and response interceptor registries. */
   readonly interceptors: {
     request: InterceptorManager<ResolvedRequest>;
-    response: InterceptorManager<FetchFlowResponse>;
+    response: InterceptorManager<CeleroResponse>;
   };
 
   /** Issues a request and resolves with the full response. */
   request<T = unknown>(
     url: string,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
 
   get<T = unknown>(
     url: string,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
   delete<T = unknown>(
     url: string,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
   head<T = unknown>(
     url: string,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
   options<T = unknown>(
     url: string,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
 
   post<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
   put<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
   patch<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
-  ): Promise<FetchFlowResponse<T>>;
+  ): Promise<CeleroResponse<T>>;
 
   /**
    * Creates a child client that inherits this client's defaults and
    * interceptors, with the given overrides applied on top.
    */
-  extend(options?: ClientOptions): fetchflowClient;
+  extend(options?: ClientOptions): celeroClient;
 }

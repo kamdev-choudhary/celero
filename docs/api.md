@@ -1,15 +1,15 @@
 # API reference
 
-Complete reference for `@fetchflow/core`. For a guided introduction, start with
+Complete reference for `celero`. For a guided introduction, start with
 the [README](../README.md).
 
 - [`createClient(options)`](#createclientoptions)
-- [`fetchFlow`](#fetchflow)
+- [`celero`](#celero)
 - [Client methods](#client-methods)
 - [`ClientOptions` / `RequestOptions`](#clientoptions--requestoptions)
 - [`RetryOptions`](#retryoptions)
 - [`RetryContext`](#retrycontext)
-- [`FetchFlowResponse<T>`](#fetchflowresponset)
+- [`CeleroResponse<T>`](#celeroresponset)
 - [`ResolvedRequest`](#resolvedrequest)
 - [Interceptors](#interceptors)
 - [Errors](#errors)
@@ -21,7 +21,7 @@ the [README](../README.md).
 ## `createClient(options)`
 
 ```ts
-function createClient(options?: ClientOptions): FetchFlowClient;
+function createClient(options?: ClientOptions): CeleroClient;
 ```
 
 Creates a client whose options become the defaults for every request it makes.
@@ -31,10 +31,10 @@ Any option can be overridden per call.
 const api = createClient({ baseURL: "https://api.example.com", timeout: 10_000 });
 ```
 
-## `fetchFlow`
+## `celero`
 
 ```ts
-const fetchFlow: FetchFlowClient;
+const celero: CeleroClient;
 ```
 
 A ready-made client with no defaults, for one-off calls. Prefer `createClient`
@@ -46,22 +46,22 @@ for anything more — shared defaults and interceptors are the point.
 
 | Method | Signature |
 | --- | --- |
-| `request` | `(url: string, options?: RequestOptions<T>) => Promise<FetchFlowResponse<T>>` |
-| `get` | `(url, options?) => Promise<FetchFlowResponse<T>>` |
-| `delete` | `(url, options?) => Promise<FetchFlowResponse<T>>` |
-| `head` | `(url, options?) => Promise<FetchFlowResponse<T>>` |
-| `options` | `(url, options?) => Promise<FetchFlowResponse<T>>` |
-| `post` | `(url, body?, options?) => Promise<FetchFlowResponse<T>>` |
-| `put` | `(url, body?, options?) => Promise<FetchFlowResponse<T>>` |
-| `patch` | `(url, body?, options?) => Promise<FetchFlowResponse<T>>` |
-| `extend` | `(options?: ClientOptions) => FetchFlowClient` |
+| `request` | `(url: string, options?: RequestOptions<T>) => Promise<CeleroResponse<T>>` |
+| `get` | `(url, options?) => Promise<CeleroResponse<T>>` |
+| `delete` | `(url, options?) => Promise<CeleroResponse<T>>` |
+| `head` | `(url, options?) => Promise<CeleroResponse<T>>` |
+| `options` | `(url, options?) => Promise<CeleroResponse<T>>` |
+| `post` | `(url, body?, options?) => Promise<CeleroResponse<T>>` |
+| `put` | `(url, body?, options?) => Promise<CeleroResponse<T>>` |
+| `patch` | `(url, body?, options?) => Promise<CeleroResponse<T>>` |
+| `extend` | `(options?: ClientOptions) => CeleroClient` |
 
 Plus two properties:
 
 | Property | Type |
 | --- | --- |
 | `defaults` | `ClientOptions` — the normalized options this client was created with |
-| `interceptors` | `{ request: InterceptorManager<ResolvedRequest>; response: InterceptorManager<FetchFlowResponse> }` |
+| `interceptors` | `{ request: InterceptorManager<ResolvedRequest>; response: InterceptorManager<CeleroResponse> }` |
 
 `request` is the only way to send a method without a helper:
 
@@ -161,10 +161,10 @@ interface RetryContext {
 
 ---
 
-## `FetchFlowResponse<T>`
+## `CeleroResponse<T>`
 
 ```ts
-interface FetchFlowResponse<T = unknown> {
+interface CeleroResponse<T = unknown> {
   data: T;                   // the parsed body
   status: number;
   statusText: string;
@@ -225,10 +225,10 @@ into your own pipeline.
 
 ## Errors
 
-All errors extend `FetchFlowError`:
+All errors extend `CeleroError`:
 
 ```ts
-class FetchFlowError extends Error {
+class CeleroError extends Error {
   readonly code: ErrorCode;
   readonly request: ResolvedRequest | undefined;
   toJSON(): Record<string, unknown>;
@@ -237,7 +237,7 @@ class FetchFlowError extends Error {
 
 | Class | `code` | Extra properties |
 | --- | --- | --- |
-| `HttpError<T>` | `ERR_HTTP_STATUS` | `status: number`, `response: FetchFlowResponse<T>` |
+| `HttpError<T>` | `ERR_HTTP_STATUS` | `status: number`, `response: CeleroResponse<T>` |
 | `TimeoutError` | `ERR_TIMEOUT` | `timeout: number` |
 | `NetworkError` | `ERR_NETWORK` | `cause` — the original transport error |
 | `CanceledError` | `ERR_CANCELED` | `cause` — the abort reason |
@@ -255,7 +255,7 @@ ErrorCode.Parse;      // "ERR_PARSE"
 ErrorCode.Config;     // "ERR_CONFIG"
 ```
 
-Guards: `isFetchFlowError`, `isHttpError<T>`, `isTimeoutError`,
+Guards: `isCeleroError`, `isHttpError<T>`, `isTimeoutError`,
 `isNetworkError`, `isCanceledError`, `isParseError`.
 
 Prefer `code` over `instanceof` when errors may cross a bundle boundary, and

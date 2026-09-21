@@ -1,20 +1,31 @@
 {
-  "name": "fetchflow",
+  "name": "celero",
   "version": "0.1.0",
-  "description": "Production networking, built on Fetch. A lightweight, TypeScript-first HTTP client with retries, timeouts, interceptors and typed errors.",
+  "description": "Swift, production-grade HTTP for JavaScript. A TypeScript-first fetch client with retries, timeouts, interceptors and typed errors. Zero dependencies.",
   "keywords": [
-    "fetch",
     "http",
     "http-client",
+    "fetch",
+    "rest",
+    "api-client",
     "axios",
     "retry",
     "timeout",
     "interceptors",
     "typescript",
-    "edge",
-    "isomorphic"
+    "isomorphic",
+    "edge"
   ],
   "license": "MIT",
+  "author": "kamdev-bharatai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kamdev-bharatai/fetchly.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kamdev-bharatai/fetchly/issues"
+  },
+  "homepage": "https://github.com/kamdev-bharatai/fetchly#readme",
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -46,10 +57,11 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
+    "check:package": "publint --strict && attw --pack",
     "prepublishOnly": "npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {
-    "@arethetypeswrong/core": "^0.18.2",
+    "@arethetypeswrong/cli": "^0.18.2",
     "@types/node": "^26.6.2",
     "@vitest/coverage-v8": "^5.0.1",
     "publint": "^0.3.24",

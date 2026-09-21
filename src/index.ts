@@ -1,21 +1,21 @@
 /**
- * FetchFlow — production networking, built on Fetch.
+ * Celero — production networking, built on Fetch.
  *
  * @packageDocumentation
  */
 
-export { createClient, fetchFlow } from "./client.js";
+export { createClient, celero } from "./client.js";
 
 export {
   ErrorCode,
-  FetchFlowError,
+  CeleroError,
   HttpError,
   TimeoutError,
   NetworkError,
   CanceledError,
   ParseError,
   ConfigError,
-  isFetchFlowError,
+  isCeleroError,
   isHttpError,
   isTimeoutError,
   isNetworkError,
@@ -44,8 +44,8 @@ export { defaultValidateStatus, mergeOptions } from "./core/config.js";
 export type {
   ArrayFormat,
   ClientOptions,
-  fetchflowClient,
-  FetchFlowResponse,
+  celeroClient,
+  CeleroResponse,
   FetchLike,
   HeadersInit_ as HeadersInput,
   HttpMethod,

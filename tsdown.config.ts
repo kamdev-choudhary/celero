@@ -10,5 +10,4 @@ export default defineConfig({
   treeshake: true,
   sourcemap: true,
   unbundle: false,
-  publint: true,
 });

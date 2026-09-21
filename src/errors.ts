@@ -1,4 +1,4 @@
-import type { FetchFlowResponse, ResolvedRequest } from "./types.js";
+import type { CeleroResponse, ResolvedRequest } from "./types.js";
 
 /** Stable, machine-readable discriminators for every failure mode. */
 export const ErrorCode = {
@@ -19,14 +19,14 @@ export const ErrorCode = {
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
 /**
- * Base class for every error FetchFlow throws.
+ * Base class for every error Celero throws.
  *
  * Catching this one type is enough to distinguish "the library failed" from
- * "something else in my code failed", and {@link FetchFlowError.code} tells you
+ * "something else in my code failed", and {@link CeleroError.code} tells you
  * which failure it was without string-matching messages.
  */
-export class FetchFlowError extends Error {
-  override readonly name: string = "FetchFlowError";
+export class CeleroError extends Error {
+  override readonly name: string = "CeleroError";
 
   /** Stable discriminator. See {@link ErrorCode}. */
   readonly code: ErrorCode;
@@ -61,16 +61,16 @@ export class FetchFlowError extends Error {
 }
 
 /** Thrown when a response arrives with a status that failed `validateStatus`. */
-export class HttpError<T = unknown> extends FetchFlowError {
+export class HttpError<T = unknown> extends CeleroError {
   override readonly name = "HttpError";
 
   /** The full response, including the parsed error body in `response.data`. */
-  readonly response: FetchFlowResponse<T>;
+  readonly response: CeleroResponse<T>;
 
   /** Shorthand for `response.status`. */
   readonly status: number;
 
-  constructor(message: string, response: FetchFlowResponse<T>, request: ResolvedRequest) {
+  constructor(message: string, response: CeleroResponse<T>, request: ResolvedRequest) {
     super(message, ErrorCode.HttpStatus, request);
     this.response = response;
     this.status = response.status;
@@ -82,7 +82,7 @@ export class HttpError<T = unknown> extends FetchFlowError {
 }
 
 /** Thrown when a request exceeds its configured `timeout`. */
-export class TimeoutError extends FetchFlowError {
+export class TimeoutError extends CeleroError {
   override readonly name = "TimeoutError";
 
   /** The timeout that elapsed, in milliseconds. */
@@ -103,7 +103,7 @@ export class TimeoutError extends FetchFlowError {
 }
 
 /** Thrown when the request never reached the server. */
-export class NetworkError extends FetchFlowError {
+export class NetworkError extends CeleroError {
   override readonly name = "NetworkError";
 
   constructor(request: ResolvedRequest, cause?: unknown) {
@@ -117,7 +117,7 @@ export class NetworkError extends FetchFlowError {
 }
 
 /** Thrown when the caller's `AbortSignal` fires. */
-export class CanceledError extends FetchFlowError {
+export class CanceledError extends CeleroError {
   override readonly name = "CanceledError";
 
   constructor(request: ResolvedRequest, cause?: unknown) {
@@ -128,7 +128,7 @@ export class CanceledError extends FetchFlowError {
 }
 
 /** Thrown when the response body could not be decoded as the requested type. */
-export class ParseError extends FetchFlowError {
+export class ParseError extends CeleroError {
   override readonly name = "ParseError";
 
   /** The response whose body failed to decode. Its body is already consumed. */
@@ -141,7 +141,7 @@ export class ParseError extends FetchFlowError {
 }
 
 /** Thrown before dispatch when the request configuration is unusable. */
-export class ConfigError extends FetchFlowError {
+export class ConfigError extends CeleroError {
   override readonly name = "ConfigError";
 
   constructor(message: string, request?: ResolvedRequest) {
@@ -149,9 +149,9 @@ export class ConfigError extends FetchFlowError {
   }
 }
 
-/** Narrows an unknown caught value to a {@link FetchFlowError}. */
-export function isFetchFlowError(value: unknown): value is FetchFlowError {
-  return value instanceof FetchFlowError;
+/** Narrows an unknown caught value to a {@link CeleroError}. */
+export function isCeleroError(value: unknown): value is CeleroError {
+  return value instanceof CeleroError;
 }
 
 /** Narrows an unknown caught value to an {@link HttpError}. */

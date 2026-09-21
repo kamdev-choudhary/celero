@@ -6,3 +6,4 @@ coverage/
 .env
 .env.*
 npm-debug.log*
+*.tgz

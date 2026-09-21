@@ -8,7 +8,7 @@ import {
   ParseError,
   TimeoutError,
   isCanceledError,
-  isFetchFlowError,
+  isCeleroError,
   isHttpError,
   isNetworkError,
   isTimeoutError,
@@ -25,7 +25,7 @@ describe("HttpError", () => {
     const error = await api.get("/users/9").catch((e: unknown) => e);
 
     expect(isHttpError(error)).toBe(true);
-    expect(isFetchFlowError(error)).toBe(true);
+    expect(isCeleroError(error)).toBe(true);
     const httpError = error as HttpError<{ message: string; code: string }>;
     expect(httpError.status).toBe(404);
     expect(httpError.code).toBe(ErrorCode.HttpStatus);

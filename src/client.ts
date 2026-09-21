@@ -6,8 +6,8 @@ import { mergeHeaders } from "./core/headers.js";
 import { buildURL } from "./core/url.js";
 import type {
   ClientOptions,
-  fetchflowClient,
-  FetchFlowResponse,
+  celeroClient,
+  CeleroResponse,
   FetchLike,
   RequestOptions,
   ResolvedRequest,
@@ -79,12 +79,12 @@ function chain<V>(
 function build(
   defaults: ClientOptions,
   requestInterceptors: InterceptorRegistry<ResolvedRequest>,
-  responseInterceptors: InterceptorRegistry<FetchFlowResponse>,
-): fetchflowClient {
+  responseInterceptors: InterceptorRegistry<CeleroResponse>,
+): celeroClient {
   async function request<T>(
     url: string,
     options: RequestOptions<T> = {},
-  ): Promise<FetchFlowResponse<T>> {
+  ): Promise<CeleroResponse<T>> {
     const fetchImpl = resolveFetch(defaults.fetch);
 
     // Request interceptors run in registration order, so the first one
@@ -94,12 +94,12 @@ function build(
       requestInterceptors.list(),
     );
 
-    const send = dispatch<T>(resolved, fetchImpl) as Promise<FetchFlowResponse>;
+    const send = dispatch<T>(resolved, fetchImpl) as Promise<CeleroResponse>;
 
     return (await chain(
       send,
       responseInterceptors.list(),
-    )) as FetchFlowResponse<T>;
+    )) as CeleroResponse<T>;
   }
 
   const withMethod =
@@ -126,7 +126,7 @@ function build(
     post: withBody("POST"),
     put: withBody("PUT"),
     patch: withBody("PATCH"),
-    extend(overrides: ClientOptions = {}): fetchflowClient {
+    extend(overrides: ClientOptions = {}): celeroClient {
       // Interceptors are copied, not shared: a child never mutates its parent.
       return build(
         mergeOptions(defaults, overrides),
@@ -154,11 +154,11 @@ function build(
  * const { data } = await api.get<User>("/users/123");
  * ```
  */
-export function createClient(options: ClientOptions = {}): fetchflowClient {
+export function createClient(options: ClientOptions = {}): celeroClient {
   return build(
     mergeOptions({}, options),
     new InterceptorRegistry<ResolvedRequest>(),
-    new InterceptorRegistry<FetchFlowResponse>(),
+    new InterceptorRegistry<CeleroResponse>(),
   );
 }
 
@@ -168,4 +168,4 @@ export function createClient(options: ClientOptions = {}): fetchflowClient {
  * Prefer {@link createClient} anywhere you send more than a couple of requests:
  * shared defaults and interceptors are the point of the library.
  */
-export const fetchFlow: fetchflowClient = createClient();
+export const celero: celeroClient = createClient();

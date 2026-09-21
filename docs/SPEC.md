@@ -1,6 +1,11 @@
-> **Historical document.** This is the original product specification that
-> `@fetchflow/core` was built from, kept for reference. For current usage see
-> the [README](../README.md) and the [API reference](api.md).
+> **Historical document.** This is the original product specification the
+> library was built from, kept for reference. It refers to the project by its
+> working name *FetchFlow* and the package name `@fetchflow/core`; both were
+> taken on npm, so the shipped package is **Celero** (`npm i celero`). The
+> design below is otherwise what was built.
+>
+> For current usage see the [README](../README.md) and the
+> [API reference](api.md).
 
 # fetchflow — Basic Product Specification
 
