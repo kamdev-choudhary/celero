@@ -1,6 +1,6 @@
 {
   "name": "celero",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Swift, production-grade HTTP for JavaScript. TypeScript-first fetch client with retries, circuit breaker, caching, deduplication, SSE/NDJSON streaming, schema validation and typed errors. Zero dependencies.",
   "keywords": [
     "api-client",
