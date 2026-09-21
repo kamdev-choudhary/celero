@@ -11,7 +11,7 @@ import {
 import type { CacheEntry, CacheStore } from "../src/types.js";
 import { jsonResponse, mockFetch } from "./helpers.js";
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function entryAt(staleAt: number, expiresAt: number): CacheEntry {
   return {
@@ -109,10 +109,10 @@ describe("cache integration", () => {
 
   it("refetches once the entry expires", async () => {
     const fetch = mockFetch(jsonResponse({ id: 1 }), jsonResponse({ id: 2 }));
-    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: { ttl: 5 } });
+    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: { ttl: 1 } });
 
     await api.get("/users/1");
-    await tick();
+    await tick(20);
     const second = await api.get("/users/1");
 
     expect(fetch.calls).toHaveLength(2);
@@ -146,11 +146,11 @@ describe("cache integration", () => {
     const api = createClient({
       baseURL: "https://api.test",
       fetch,
-      responseCache: { ttl: 5, staleWhileRevalidate: 10_000 },
+      responseCache: { ttl: 1, staleWhileRevalidate: 10_000 },
     });
 
     await api.get("/feed");
-    await tick();
+    await tick(20);
 
     const stale = await api.get("/feed");
     expect(stale.data).toEqual({ v: 1 }); // served immediately from cache

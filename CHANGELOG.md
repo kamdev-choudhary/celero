@@ -100,6 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`refetchQueries()` errored prefilled cache entries.** Slots created by
   `setQueryData` or `hydrate` have no real fetcher, and were retried three
   times with exponential backoff before failing. They are now skipped.
+- A transport cache test compared a 5ms TTL against a 5ms wait, which is a
+  boundary race rather than a real assertion; margins widened.
 - `useIsMutating` never updated. It subscribed to the query cache channel, but
   mutations are not cache entries and emit no events there. Added a separate
   mutation channel (`subscribeMutations`).

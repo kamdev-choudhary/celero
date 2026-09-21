@@ -8,11 +8,14 @@ export default defineConfig({
   },
   format: ["esm", "cjs"],
   platform: "neutral",
-  external: ["react"],
+  deps: { neverBundle: ["react"] },
   target: "es2022",
   dts: true,
   clean: true,
   treeshake: true,
   sourcemap: true,
   unbundle: false,
+  // The default export is intentional and covered by tests; CJS consumers
+  // reach it via `.default`, which is what "named" documents.
+  outputOptions: { exports: "named" },
 });
