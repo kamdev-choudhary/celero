@@ -21,6 +21,13 @@ export class Query<TData = unknown, TError = unknown> {
   options: QueryOptions<TData, TError, unknown>;
 
   readonly #observers = new Set<() => void>();
+  /**
+   * Listeners that watch state without counting as observers.
+   *
+   * Cache events and devtools must not keep a query alive or make it look
+   * active — only a real consumer should do that.
+   */
+  readonly #watchers = new Set<() => void>();
   #promise: Promise<TData> | undefined;
   #controller: AbortController | undefined;
   #gcTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,6 +94,13 @@ export class Query<TData = unknown, TError = unknown> {
   #notify(): void {
     // Batched, so twenty invalidations become one render pass rather than twenty.
     for (const listener of this.#observers) notifyManager.schedule(listener);
+    for (const listener of this.#watchers) notifyManager.schedule(listener);
+  }
+
+  /** Watches state changes without affecting observer count or collection. */
+  watch(listener: () => void): () => void {
+    this.#watchers.add(listener);
+    return () => this.#watchers.delete(listener);
   }
 
   #recomputeDerived(): void {
@@ -146,6 +160,25 @@ export class Query<TData = unknown, TError = unknown> {
       isPlaceholder: false,
     });
     return next;
+  }
+
+  /**
+   * Returns to the initial state, discarding data and errors.
+   *
+   * Distinct from `invalidate`, which keeps the data visible while it
+   * refreshes. Resetting is what you want after signing out.
+   */
+  reset(): void {
+    this.cancel();
+    this.#setState({
+      status: "pending",
+      data: undefined,
+      error: undefined,
+      dataUpdatedAt: 0,
+      errorUpdatedAt: 0,
+      failureCount: 0,
+      isPlaceholder: false,
+    });
   }
 
   /** Marks the data stale without discarding it. */

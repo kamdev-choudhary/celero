@@ -181,6 +181,8 @@ export interface MutationState<TData = unknown, TError = unknown, TVariables = u
   variables: TVariables | undefined;
   submittedAt: number;
   isPending: boolean;
+  /** True while the mutation is queued waiting for connectivity. */
+  isPaused: boolean;
 }
 
 /** Options for a mutation. */

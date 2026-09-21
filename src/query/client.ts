@@ -199,7 +199,8 @@ export class QueryClient {
     });
     this.#queries.set(hash, query as Query);
     this.#emit("added", query as Query);
-    query.subscribe(() => this.#emit("updated", query as Query));
+    // `watch`, not `subscribe`: an event listener must not keep the query alive.
+    query.watch(() => this.#emit("updated", query as Query));
     return query;
   }
 

@@ -1,3 +1,4 @@
+import { isOnline } from "./focus.js";
 import { withRetry } from "./retry.js";
 import type { MutationOptions, MutationState } from "./types.js";
 
@@ -16,11 +17,14 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     variables: undefined,
     submittedAt: 0,
     isPending: false,
+    isPaused: false,
   };
 
   readonly #options: MutationOptions<TData, TError, TVariables, TContext>;
   readonly #listeners = new Set<(state: MutationState<TData, TError, TVariables>) => void>();
   #controller: AbortController | undefined;
+  /** Set while this mutation is waiting for the network to return. */
+  #paused: { variables: TVariables } | undefined;
 
   constructor(options: MutationOptions<TData, TError, TVariables, TContext>) {
     this.#options = options;
@@ -34,6 +38,7 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
   #setState(patch: Partial<MutationState<TData, TError, TVariables>>): void {
     this.state = { ...this.state, ...patch };
     this.state.isPending = this.state.status === "pending";
+    this.state.isPaused = this.#paused !== undefined;
     for (const listener of this.#listeners) listener(this.state);
   }
 
@@ -53,7 +58,31 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     });
   }
 
+  /** True while this mutation is queued waiting for connectivity. */
+  get isPaused(): boolean {
+    return this.#paused !== undefined;
+  }
+
+  /** Retries a mutation that was paused while offline. */
+  async resume(): Promise<TData> {
+    const paused = this.#paused;
+    if (!paused) throw new Error("This mutation is not paused");
+    this.#paused = undefined;
+    return this.mutate(paused.variables);
+  }
+
   async mutate(variables: TVariables): Promise<TData> {
+    // Sending a write we know cannot arrive just burns the retry budget and
+    // reports a failure the user can do nothing about. Queue it instead.
+    const networkMode = this.#options.networkMode ?? "online";
+    if (networkMode === "online" && !isOnline()) {
+      this.#paused = { variables };
+      this.#setState({ status: "pending", variables, submittedAt: Date.now() });
+      return new Promise<TData>(() => {
+        // Settles when resumePausedMutations() replays it.
+      });
+    }
+
     const controller = new AbortController();
     this.#controller = controller;
 
