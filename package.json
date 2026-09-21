@@ -31,12 +31,12 @@
   "author": "kamdev-choudhary",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kamdev-choudhary/fetchly.git"
+    "url": "git+https://github.com/kamdev-choudhary/celero.git"
   },
   "bugs": {
-    "url": "https://github.com/kamdev-choudhary/fetchly/issues"
+    "url": "https://github.com/kamdev-choudhary/celero/issues"
   },
-  "homepage": "https://github.com/kamdev-choudhary/fetchly#readme",
+  "homepage": "https://github.com/kamdev-choudhary/celero#readme",
   "type": "module",
   "sideEffects": false,
   "engines": {

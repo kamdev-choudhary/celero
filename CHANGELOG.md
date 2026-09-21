@@ -149,5 +149,5 @@ Initial release.
 - `meta` for arbitrary per-request data carried through the pipeline.
 - `fetchOptions` passthrough for runtime extensions such as Cloudflare's `cf`.
 
-[0.2.0]: https://github.com/kamdev-choudhary/fetchly/releases/tag/v0.2.0
-[0.1.0]: https://github.com/kamdev-choudhary/fetchly/releases/tag/v0.1.0
+[0.2.0]: https://github.com/kamdev-choudhary/celero/releases/tag/v0.2.0
+[0.1.0]: https://github.com/kamdev-choudhary/celero/releases/tag/v0.1.0

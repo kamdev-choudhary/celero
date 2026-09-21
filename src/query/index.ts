@@ -13,6 +13,10 @@ export {
   type QueryClientOptions,
   type InfiniteQueryHandle,
 } from "./client.js";
+export { queryClient, configureQueryClient } from "./default.js";
+export { queryOptions, infiniteQueryOptions, mutationOptions } from "./options.js";
+export { notifyManager } from "./notify.js";
+export { replaceEqualDeep } from "./structural.js";
 export { Query } from "./query.js";
 export { Mutation } from "./mutation.js";
 export { QueryObserver, type ObserverState, type QueryObserverHandle } from "./observer.js";
@@ -34,6 +38,8 @@ export { shouldRetry, retryDelay, withRetry, type RetryPolicy } from "./retry.js
 
 export type {
   FetchStatus,
+  NetworkMode,
+  QueryCacheEvent,
   InfiniteData,
   InfiniteQueryOptions,
   MutationOptions,
