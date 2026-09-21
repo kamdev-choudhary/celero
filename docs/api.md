@@ -219,6 +219,10 @@ interface CacheStore {
 A store without `keys()` cannot support `cache.invalidate()`; calling it throws
 `ConfigError`. `cache.clear()` always works.
 
+`client.cache` operates on the **client-level** store — the one given to
+`createClient`, or the default in-memory LRU. A `store` supplied per request is
+used for that request but is not reachable from `client.cache`.
+
 ### `client.cache`
 
 ```ts

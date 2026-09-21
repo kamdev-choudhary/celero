@@ -5,6 +5,53 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-09-21
+
+### Added
+
+- **Circuit breaker** (`breaker`). Fails fast once an origin has failed enough
+  times consecutively, then probes before closing. Circuits are keyed by origin
+  and shared across `extend()`. `4xx` does not count as a failure. Throws the
+  new `CircuitOpenError` without touching the network.
+- **Response cache** (`responseCache`). TTL freshness, stale-while-revalidate,
+  `ETag`/`Last-Modified` conditional revalidation with `304` handling, and
+  `Cache-Control` support including `no-store` and `no-cache`. Pluggable
+  `CacheStore` (sync or async) with an in-memory LRU default, plus
+  `client.cache.invalidate()` and `client.cache.clear()`.
+- **Request deduplication** (`dedup`). Coalesces identical in-flight requests
+  into one call, with reference-counted cancellation so one caller aborting
+  never cancels another's request.
+- **SSE and NDJSON streaming**. `client.sse()` and `client.ndjson()` return
+  async iterables, and `responseType` accepts `"sse"` and `"ndjson"`. The SSE
+  parser follows the WHATWG rules and handles events split across network
+  chunks and multi-byte characters split mid-rune.
+- **Schema validation** (`schema`). Accepts any Standard Schema implementation
+  (Zod, Valibot, ArkType), validates the body and infers the response type. No
+  runtime or type dependency is added. NDJSON items are validated as they
+  arrive.
+- **Nested query parameters**. Objects encode with bracket notation
+  (`filter[status]=open`), at any depth, with a cycle guard.
+- **Path parameters** (`pathParams`). `:name` placeholders, percent-encoded on
+  substitution; a missing value throws `ConfigError`.
+- `CeleroResponse.cached` reports whether a response came from the cache.
+- Exposed building blocks: `MemoryCacheStore`, `CircuitBreaker`, `Deduper`,
+  `parseSSE`, `parseNDJSON`, `requestKey`, `applyPathParams`, `parseMaxAge`,
+  `parseStaleWhileRevalidate`, `defaultBreakerKey`, `defaultIsFailure`.
+
+### Fixed
+
+- The public client interface was exported as `celeroClient` instead of
+  `CeleroClient`. It compiled, but the name was wrong for a published API.
+
+### Notes
+
+- Streams are never cached, deduplicated or retried: a `ReadableStream` has one
+  consumer and cannot be replayed.
+- Cache and dedup keys include `Authorization` by default, so two users sharing
+  a client never share a response.
+- Caching is transport-level. It is not a replacement for TanStack Query or
+  SWR, which provide hooks, focus refetching and cross-component invalidation.
+
 ## [0.1.0] - 2026-09-21
 
 Initial release.
@@ -46,4 +93,5 @@ Initial release.
 - `meta` for arbitrary per-request data carried through the pipeline.
 - `fetchOptions` passthrough for runtime extensions such as Cloudflare's `cf`.
 
+[0.2.0]: https://github.com/kamdev-bharatai/fetchly/releases/tag/v0.2.0
 [0.1.0]: https://github.com/kamdev-bharatai/fetchly/releases/tag/v0.1.0
