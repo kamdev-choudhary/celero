@@ -1,3 +1,4 @@
+import { unref } from "./timer.js";
 /** Reason attached to an abort raised by Celero's own timeout. */
 export const TIMEOUT_REASON = Symbol.for("celero.timeout");
 
@@ -39,12 +40,13 @@ export function createAbortHandle(
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (timeout > 0) {
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort(TIMEOUT_REASON);
-    }, timeout);
     // Never hold a Node process open purely for a pending request timeout.
-    (timer as { unref?: () => void }).unref?.();
+    timer = unref(
+      setTimeout(() => {
+        timedOut = true;
+        controller.abort(TIMEOUT_REASON);
+      }, timeout),
+    );
   }
 
   if (external) {
@@ -85,11 +87,10 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       return;
     }
 
-    const timer = setTimeout(() => {
+    const timer = unref(setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
-    }, ms);
-    (timer as { unref?: () => void }).unref?.();
+    }, ms));
 
     function onAbort() {
       clearTimeout(timer);

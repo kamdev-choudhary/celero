@@ -1,0 +1,93 @@
+/**
+ * Tracks window focus and network availability.
+ *
+ * Both degrade to "always focused, always online" off the browser, so server
+ * and test environments behave predictably instead of never refetching.
+ */
+class EventManager {
+  #listeners = new Set<() => void>();
+  #value: boolean;
+  #cleanup: (() => void) | undefined;
+  #setup: (notify: () => void) => (() => void) | undefined;
+
+  constructor(initial: boolean, setup: (notify: () => void) => (() => void) | undefined) {
+    this.#value = initial;
+    this.#setup = setup;
+  }
+
+  get value(): boolean {
+    return this.#value;
+  }
+
+  /** Overrides the detected value. Useful in tests and non-browser hosts. */
+  set(value: boolean): void {
+    if (this.#value === value) return;
+    this.#value = value;
+    for (const listener of this.#listeners) listener();
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+
+    // Attach the DOM listeners lazily, only while something cares.
+    if (this.#listeners.size === 1) {
+      this.#cleanup = this.#setup(() => {
+        for (const each of this.#listeners) each();
+      });
+    }
+
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) {
+        this.#cleanup?.();
+        this.#cleanup = undefined;
+      }
+    };
+  }
+}
+
+export const focusManager = new EventManager(true, (notify) => {
+  if (typeof document === "undefined" || typeof window === "undefined") return undefined;
+
+  const onVisible = () => {
+    if (document.visibilityState === "visible") notify();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("focus", onVisible);
+
+  return () => {
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("focus", onVisible);
+  };
+});
+
+export const onlineManager = new EventManager(
+  typeof navigator === "undefined" ? true : navigator.onLine !== false,
+  (notify) => {
+    if (typeof window === "undefined") return undefined;
+
+    const onOnline = () => {
+      onlineManager.set(true);
+      notify();
+    };
+    const onOffline = () => onlineManager.set(false);
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  },
+);
+
+/** True when the document is focused, or when there is no document. */
+export function isFocused(): boolean {
+  return focusManager.value;
+}
+
+/** True when the network is believed to be reachable. */
+export function isOnline(): boolean {
+  return onlineManager.value;
+}

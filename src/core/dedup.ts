@@ -1,5 +1,6 @@
 import { CanceledError } from "../errors.js";
 import type { CeleroResponse, ResolvedRequest } from "../types.js";
+import { unref } from "./timer.js";
 
 interface Flight {
   promise: Promise<CeleroResponse>;
@@ -74,10 +75,9 @@ export class Deduper {
       released = true;
       flight.refs -= 1;
       if (flight.refs <= 0) {
-        const timer = setTimeout(() => {
+        const timer = unref(setTimeout(() => {
           if (flight.refs <= 0) flight.controller.abort();
-        }, 0);
-        (timer as { unref?: () => void }).unref?.();
+        }, 0));
       }
     };
 

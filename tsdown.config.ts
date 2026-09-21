@@ -1,7 +1,7 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: { index: "src/index.ts", query: "src/query/index.ts" },
   format: ["esm", "cjs"],
   platform: "neutral",
   target: "es2022",
