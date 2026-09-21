@@ -82,6 +82,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a query or mutation before its function started would hang
   forever: the already-aborted signal meant an `abort` listener registered
   inside the function never fired. `withRetry` now checks before running.
+- `useIsMutating` never updated. It subscribed to the query cache channel, but
+  mutations are not cache entries and emit no events there. Added a separate
+  mutation channel (`subscribeMutations`).
+- Every `useMutation` mount registered a mutation the client never released,
+  growing `isMutating()`'s scan set for the client's lifetime. The hook now
+  disposes on unmount; `mutationCount` exposes the tally so leaks are testable.
+- `useInfiniteQuery` ignored a changed `queryKey` — the handle binds its
+  options at creation, so the hook kept paging the resource it started with.
+- `useQuery` only re-applied options when the key, `enabled` or `staleTime`
+  changed, so a changed `select`, `refetchInterval` or anything else was
+  dropped. Options are now applied after every commit, made safe by the
+  observer notifying only on a real change — which also stops a `select`
+  returning a fresh array each call from looping.
 - `MutationState` had `isPending` but no `isIdle`, `isSuccess` or `isError`,
   so `const { isError } = useMutation(...)` silently read `undefined`.
 - `QueryObserver` rebuilt its state object on every read and fetched from its

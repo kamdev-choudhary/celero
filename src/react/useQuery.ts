@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { QueryClient } from "../query/client.js";
-import { hashKey } from "../query/keys.js";
 import type { QueryObserver, ObserverState } from "../query/observer.js";
 import type { QueryOptions } from "../query/types.js";
 import { useQueryClient } from "./context.js";
@@ -44,19 +43,13 @@ export function useQuery<TData = unknown, TError = unknown>(
   observerRef.current ??= client.watchQuery<TData, TError>(options);
   const observer = observerRef.current;
 
-  // Re-point at a new key, or pick up changed options, after commit.
-  const optionsKey = hashKey([
-    options.queryKey,
-    options.enabled,
-    options.staleTime,
-  ]);
-  const latestOptions = useRef(options);
-  latestOptions.current = options;
-
+  // Applied after every commit, not only on a key change: `select`,
+  // `refetchInterval`, `enabled` and the rest must take effect too. The
+  // observer notifies only when the published state actually changes, so
+  // running this every render cannot loop.
   useEffect(() => {
-    observer.setOptions(latestOptions.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content
-  }, [observer, optionsKey]);
+    observer.setOptions(options);
+  });
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => observer.subscribe(() => onStoreChange()),

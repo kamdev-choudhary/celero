@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { InfiniteQueryHandle, QueryClient } from "../query/client.js";
+import { hashKey } from "../query/keys.js";
 import type { InfiniteData, InfiniteQueryOptions, QueryState } from "../query/types.js";
 import { useQueryClient } from "./context.js";
 
@@ -35,8 +36,13 @@ export function useInfiniteQuery<TData = unknown, TError = unknown, TPageParam =
 ): UseInfiniteQueryResult<TData, TPageParam> {
   const client = useQueryClient(options.client);
 
-  const [handle] = useState<InfiniteQueryHandle<TData, TPageParam>>(() =>
-    client.infiniteQuery(options),
+  // The handle binds its options at creation, so a changed key needs a new
+  // one — otherwise the hook keeps paging the resource it started with.
+  const keyHash = hashKey(options.queryKey);
+  const handle = useMemo<InfiniteQueryHandle<TData, TPageParam>>(
+    () => client.infiniteQuery(options),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content
+    [client, keyHash],
   );
 
   const subscribe = useCallback(

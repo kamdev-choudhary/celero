@@ -32,8 +32,10 @@ export function useIsFetching(
 export function useIsMutating(client?: QueryClient): number {
   const queryClient = useQueryClient(client);
 
+  // The mutation channel, not the query cache: mutations are not cache
+  // entries, so query events never fire for them.
   const subscribe = useCallback(
-    (onStoreChange: () => void) => queryClient.subscribe(() => onStoreChange()),
+    (onStoreChange: () => void) => queryClient.subscribeMutations(() => onStoreChange()),
     [queryClient],
   );
   const getSnapshot = useCallback(() => queryClient.isMutating(), [queryClient]);

@@ -2,6 +2,7 @@ import { unref } from "../core/timer.js";
 import { focusManager, onlineManager } from "./focus.js";
 import { hashKey } from "./keys.js";
 import type { Query } from "./query.js";
+import { replaceEqualDeep } from "./structural.js";
 import type { QueryOptions, QueryState } from "./types.js";
 
 /** The state an observer publishes, after `select` and placeholder handling. */
@@ -165,9 +166,21 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     return { ...state, data: selected, isPlaceholder };
   }
 
+  /**
+   * Recomputes the published state and notifies only if it actually changed.
+   *
+   * Deep-equality lets `setOptions` be called on every render — which is what
+   * makes a changed `select`, `refetchInterval` or any other option take
+   * effect — without a render loop. A `select` that returns a fresh array each
+   * call compares equal, so it does not churn either.
+   */
   #publish(): void {
     if (this.#query.state.data !== undefined) this.#previousData = this.#query.state.data;
-    this.#view = this.#computeView();
+
+    const merged = replaceEqualDeep(this.#view, this.#computeView());
+    if (merged === this.#view) return;
+
+    this.#view = merged;
     for (const listener of this.#listeners) listener(this.#view);
   }
 
@@ -184,6 +197,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
    */
   setOptions(options: QueryOptions<TData, TError, unknown>): void {
     const keyChanged = hashKey(options.queryKey) !== this.#query.hash;
+    const intervalChanged = options.refetchInterval !== this.#options.refetchInterval;
     const wasActive = this.#listeners.size > 0;
     this.#options = options;
 
@@ -196,7 +210,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
       return;
     }
 
-    if (wasActive) {
+    if (wasActive && intervalChanged) {
       this.#stopInterval();
       this.#startInterval();
     }

@@ -89,7 +89,8 @@ export function useMutation<
     [mutation],
   );
 
-  useEffect(() => () => mutation.cancel(), [mutation]);
+  // Release the mutation from the client, not merely cancel it.
+  useEffect(() => () => mutation.dispose(), [mutation]);
 
   return {
     ...state,

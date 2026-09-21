@@ -96,6 +96,7 @@ export class QueryClient {
   readonly #mutations = new Set<Mutation<never, never, never, never>>();
   readonly #keyDefaults = new Map<string, Partial<QueryOptions>>();
   readonly #cacheListeners = new Set<(event: QueryCacheEvent) => void>();
+  readonly #mutationListeners = new Set<() => void>();
   #options: QueryClientOptions;
   #channel: BroadcastChannel | undefined;
   #applyingBroadcast = false;
@@ -168,6 +169,21 @@ export class QueryClient {
       }
     }
     return matched;
+  }
+
+  /**
+   * Subscribes to mutation activity.
+   *
+   * Separate from query cache events: mutations are not cached entries, so a
+   * `useIsMutating` built on the query channel would never hear about them.
+   */
+  subscribeMutations(listener: () => void): () => void {
+    this.#mutationListeners.add(listener);
+    return () => this.#mutationListeners.delete(listener);
+  }
+
+  #emitMutation(): void {
+    for (const listener of this.#mutationListeners) notifyManager.schedule(listener);
   }
 
   /** Subscribes to cache activity. The hook devtools and logging sit on. */
@@ -428,6 +444,11 @@ export class QueryClient {
     return this.#match(filters).filter((query) => query.state.fetchStatus === "fetching").length;
   }
 
+  /** How many mutations this client is tracking. Exposed so leaks are testable. */
+  get mutationCount(): number {
+    return this.#mutations.size;
+  }
+
   /** How many mutations are in flight. */
   isMutating(): number {
     let count = 0;
@@ -467,6 +488,7 @@ export class QueryClient {
     reset: () => void;
     subscribe: (listener: (state: MutationState<TData, TError, TVariables>) => void) => () => void;
     getState: () => MutationState<TData, TError, TVariables>;
+    dispose: () => void;
   } {
     const merged = { ...this.#options.mutations, ...options } as MutationOptions<
       TData,
@@ -475,7 +497,11 @@ export class QueryClient {
       TContext
     >;
     const mutation = new Mutation<TData, TError, TVariables, TContext>(merged);
-    this.#mutations.add(mutation as unknown as Mutation<never, never, never, never>);
+    const tracked = mutation as unknown as Mutation<never, never, never, never>;
+    this.#mutations.add(tracked);
+
+    // Keep `isMutating()` and its observers current.
+    mutation.subscribe(() => this.#emitMutation());
 
     return {
       mutate: (variables) => mutation.mutate(variables),
@@ -483,6 +509,13 @@ export class QueryClient {
       reset: () => mutation.reset(),
       subscribe: (listener) => mutation.subscribe(listener),
       getState: () => mutation.state,
+      // Without this every `useMutation` mount would leave a mutation behind
+      // for the lifetime of the client.
+      dispose: () => {
+        mutation.cancel();
+        this.#mutations.delete(tracked);
+        this.#emitMutation();
+      },
     };
   }
 

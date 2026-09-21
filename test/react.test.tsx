@@ -6,6 +6,7 @@ import { QueryClient } from "../src/query/client.js";
 import { queryOptions } from "../src/query/options.js";
 import {
   QueryClientProvider,
+  useIsMutating,
   useInfiniteQuery,
   useIsFetching,
   useMutation,
@@ -335,5 +336,126 @@ describe("useIsFetching", () => {
     await waitFor(() => expect(screen.getByText("fetching:1")).toBeTruthy());
     await act(async () => { release(); await gate; });
     await waitFor(() => expect(screen.getByText("fetching:0")).toBeTruthy());
+  });
+});
+
+describe("regressions", () => {
+  it("useIsMutating tracks mutations, not query cache events", async () => {
+    const client = new QueryClient();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+
+    function Status() {
+      return <div>mutating:{useIsMutating()}</div>;
+    }
+    function Form() {
+      const { mutate } = useMutation({ mutationFn: async () => { await gate; return 1; } });
+      return <button onClick={() => mutate(undefined)}>go</button>;
+    }
+
+    render(<><Status /><Form /></>, { wrapper: wrapper(client) });
+    expect(screen.getByText("mutating:0")).toBeTruthy();
+
+    act(() => screen.getByText("go").click());
+    // Mutations are not cache entries, so the query channel never fires for them.
+    await waitFor(() => expect(screen.getByText("mutating:1")).toBeTruthy());
+
+    await act(async () => { release(); await gate; });
+    await waitFor(() => expect(screen.getByText("mutating:0")).toBeTruthy());
+  });
+
+  it("releases mutations when components unmount", async () => {
+    const client = new QueryClient();
+    function Form() {
+      useMutation({ mutationFn: async () => 1 });
+      return null;
+    }
+
+    for (let i = 0; i < 5; i++) {
+      render(<Form />, { wrapper: wrapper(client) }).unmount();
+    }
+    await act(async () => {});
+
+    // Without disposal every mount would leave one behind for the client's life.
+    expect(client.mutationCount).toBe(0);
+  });
+
+  it("useInfiniteQuery follows a changed queryKey", async () => {
+    const client = new QueryClient();
+    const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => ({
+      items: [`${queryKey[1]}`],
+      next: null,
+    }));
+
+    function Feed() {
+      const [topic, setTopic] = useState("a");
+      const { pages } = useInfiniteQuery({
+        queryKey: ["feed", topic],
+        queryFn,
+        initialPageParam: 0,
+        getNextPageParam: () => null,
+      });
+      return (
+        <div>
+          <span>{pages.flatMap((p) => p.items).join(",") || "-"}</span>
+          <button onClick={() => setTopic("b")}>switch</button>
+        </div>
+      );
+    }
+
+    render(<Feed />, { wrapper: wrapper(client) });
+    await waitFor(() => expect(screen.getByText("a")).toBeTruthy());
+
+    act(() => screen.getByText("switch").click());
+    await waitFor(() => expect(screen.getByText("b")).toBeTruthy());
+  });
+
+  it("useQuery picks up option changes beyond the key", async () => {
+    const client = new QueryClient();
+
+    function Item() {
+      const [upper, setUpper] = useState(false);
+      const { data } = useQuery<string>({
+        queryKey: ["sel"],
+        queryFn: async () => "abc",
+        staleTime: 10_000,
+        select: (d) => (upper ? (d as string).toUpperCase() : d) as string,
+      });
+      return (
+        <div>
+          <span>{data ?? "-"}</span>
+          <button onClick={() => setUpper(true)}>up</button>
+        </div>
+      );
+    }
+
+    render(<Item />, { wrapper: wrapper(client) });
+    await waitFor(() => expect(screen.getByText("abc")).toBeTruthy());
+
+    act(() => screen.getByText("up").click());
+    await waitFor(() => expect(screen.getByText("ABC")).toBeTruthy());
+  });
+
+  it("does not loop when select returns a fresh array each render", async () => {
+    const client = new QueryClient();
+    let renders = 0;
+
+    function List() {
+      renders += 1;
+      const { data } = useQuery<number[]>({
+        queryKey: ["list"],
+        queryFn: async () => [1, 2, 3],
+        staleTime: 10_000,
+        // A new array identity on every call; deep-equality must absorb it.
+        select: (d) => (d as number[]).filter((n) => n > 1),
+      });
+      return <span>{data?.join(",") ?? "-"}</span>;
+    }
+
+    render(<List />, { wrapper: wrapper(client) });
+    await waitFor(() => expect(screen.getByText("2,3")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(renders).toBeLessThan(10);
   });
 });
