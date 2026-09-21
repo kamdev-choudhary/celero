@@ -1,6 +1,6 @@
 {
   "name": "celero",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Swift, production-grade HTTP for JavaScript. A TypeScript-first fetch client with retries, timeouts, interceptors and typed errors. Zero dependencies.",
   "keywords": [
     "http",
