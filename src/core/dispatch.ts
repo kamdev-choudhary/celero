@@ -8,6 +8,7 @@ import type {
 import { applyRequestTransform, encodeBody } from "./body.js";
 import { defaultValidateStatus } from "./config.js";
 import { parseResponse } from "./response.js";
+import { validateWithSchema } from "./schema.js";
 import {
   computeBackoff,
   defaultShouldRetry,
@@ -79,6 +80,7 @@ function buildResponse<T>(
     headers: response.headers,
     url: response.url || request.url,
     ok,
+    cached: false,
     raw: response,
     request,
   };
@@ -118,12 +120,15 @@ async function waitBeforeRetry(
 export async function dispatch<T>(
   request: ResolvedRequest,
   fetchImpl: FetchLike,
+  signalOverride?: AbortSignal,
 ): Promise<CeleroResponse<T>> {
   const options = request.options;
   const policy = resolveRetryOptions(options.retry);
   const timeout = options.timeout ?? 0;
   const responseType = options.responseType ?? "auto";
-  const external = options.signal;
+  // A deduped request is driven by the deduper's shared signal, not the
+  // caller's: individual callers detach without killing the shared flight.
+  const external = signalOverride ?? options.signal;
   const validateStatus =
     options.validateStatus === null ? () => true : (options.validateStatus ?? defaultValidateStatus);
 
@@ -201,7 +206,19 @@ export async function dispatch<T>(
       const transform = options.transformResponse as
         | ((data: unknown, response: Response) => T | Promise<T>)
         | undefined;
-      const data = transform ? await transform(parsed, response) : (parsed as T);
+      let data = transform ? await transform(parsed, response) : (parsed as T);
+
+      // Streaming bodies are validated per item as they arrive, not here.
+      const streaming = responseType === "sse" || responseType === "ndjson" || responseType === "stream";
+      if (options.schema && !streaming) {
+        data = (await validateWithSchema(
+          options.schema as never,
+          data,
+          response,
+          request,
+        )) as T;
+      }
+
       return buildResponse(data, response, request, true);
     } finally {
       handle.dispose();

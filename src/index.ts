@@ -44,7 +44,7 @@ export { defaultValidateStatus, mergeOptions } from "./core/config.js";
 export type {
   ArrayFormat,
   ClientOptions,
-  celeroClient,
+  CeleroClient,
   CeleroResponse,
   FetchLike,
   HeadersInit_ as HeadersInput,

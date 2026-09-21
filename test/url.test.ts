@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildURL, isAbsoluteURL, joinURL, toSearchParams } from "../src/core/url.js";
+import {
+  applyPathParams,
+  buildURL,
+  isAbsoluteURL,
+  joinURL,
+  toSearchParams,
+} from "../src/core/url.js";
 
 describe("isAbsoluteURL", () => {
   it("recognizes absolute and protocol-relative URLs", () => {
@@ -81,5 +87,59 @@ describe("buildURL", () => {
     expect(buildURL("https://api.example.com", "/users", undefined, undefined)).toBe(
       "https://api.example.com/users",
     );
+  });
+});
+
+describe("nested params", () => {
+  it("encodes nested objects with bracket notation", () => {
+    const params = toSearchParams({ filter: { status: "open", owner: "ada" } });
+    expect(decodeURIComponent(params.toString())).toBe("filter[status]=open&filter[owner]=ada");
+  });
+
+  it("encodes arrays inside nested objects", () => {
+    const params = toSearchParams({ filter: { tags: ["a", "b"] } }, "brackets");
+    expect(decodeURIComponent(params.toString())).toBe("filter[tags][]=a&filter[tags][]=b");
+  });
+
+  it("encodes objects inside arrays using indices", () => {
+    const params = toSearchParams({ sort: [{ field: "name" }, { field: "age" }] });
+    expect(decodeURIComponent(params.toString())).toBe("sort[0][field]=name&sort[1][field]=age");
+  });
+
+  it("drops nullish leaves at any depth", () => {
+    const params = toSearchParams({ filter: { status: null, owner: "ada" } });
+    expect(decodeURIComponent(params.toString())).toBe("filter[owner]=ada");
+  });
+
+  it("serializes nested dates as ISO strings", () => {
+    const params = toSearchParams({ range: { from: new Date("2024-01-01T00:00:00.000Z") } });
+    expect(decodeURIComponent(params.toString())).toBe("range[from]=2024-01-01T00:00:00.000Z");
+  });
+
+  it("stops at the depth limit instead of recursing forever", () => {
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic.self = cyclic;
+    expect(() => toSearchParams(cyclic as never)).not.toThrow();
+  });
+});
+
+describe("applyPathParams", () => {
+  it("substitutes named placeholders", () => {
+    expect(applyPathParams("/users/:id/posts/:postId", { id: 7, postId: "abc" })).toBe(
+      "/users/7/posts/abc",
+    );
+  });
+
+  it("percent-encodes values so they cannot escape their segment", () => {
+    expect(applyPathParams("/files/:name", { name: "a/b?c=d" })).toBe("/files/a%2Fb%3Fc%3Dd");
+  });
+
+  it("throws a ConfigError for a missing parameter", () => {
+    expect(() => applyPathParams("/users/:id", {})).toThrow(/Missing path parameter ":id"/);
+  });
+
+  it("leaves a path without placeholders untouched", () => {
+    expect(applyPathParams("/users", { id: 1 })).toBe("/users");
+    expect(applyPathParams("/users/1", undefined)).toBe("/users/1");
   });
 });

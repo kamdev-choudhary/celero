@@ -3,10 +3,10 @@ import { InterceptorRegistry } from "./interceptors.js";
 import { mergeOptions } from "./core/config.js";
 import { dispatch } from "./core/dispatch.js";
 import { mergeHeaders } from "./core/headers.js";
-import { buildURL } from "./core/url.js";
+import { applyPathParams, buildURL } from "./core/url.js";
 import type {
   ClientOptions,
-  celeroClient,
+  CeleroClient,
   CeleroResponse,
   FetchLike,
   RequestOptions,
@@ -80,7 +80,7 @@ function build(
   defaults: ClientOptions,
   requestInterceptors: InterceptorRegistry<ResolvedRequest>,
   responseInterceptors: InterceptorRegistry<CeleroResponse>,
-): celeroClient {
+): CeleroClient {
   async function request<T>(
     url: string,
     options: RequestOptions<T> = {},
@@ -126,7 +126,7 @@ function build(
     post: withBody("POST"),
     put: withBody("PUT"),
     patch: withBody("PATCH"),
-    extend(overrides: ClientOptions = {}): celeroClient {
+    extend(overrides: ClientOptions = {}): CeleroClient {
       // Interceptors are copied, not shared: a child never mutates its parent.
       return build(
         mergeOptions(defaults, overrides),
@@ -154,7 +154,7 @@ function build(
  * const { data } = await api.get<User>("/users/123");
  * ```
  */
-export function createClient(options: ClientOptions = {}): celeroClient {
+export function createClient(options: ClientOptions = {}): CeleroClient {
   return build(
     mergeOptions({}, options),
     new InterceptorRegistry<ResolvedRequest>(),
@@ -168,4 +168,4 @@ export function createClient(options: ClientOptions = {}): celeroClient {
  * Prefer {@link createClient} anywhere you send more than a couple of requests:
  * shared defaults and interceptors are the point of the library.
  */
-export const celero: celeroClient = createClient();
+export const celero: CeleroClient = createClient();

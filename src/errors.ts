@@ -14,6 +14,8 @@ export const ErrorCode = {
   Parse: "ERR_PARSE",
   /** The request was rejected before dispatch because the config is invalid. */
   Config: "ERR_CONFIG",
+  /** The circuit breaker is open and the request was not attempted. */
+  CircuitOpen: "ERR_CIRCUIT_OPEN",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -147,6 +149,41 @@ export class ConfigError extends CeleroError {
   constructor(message: string, request?: ResolvedRequest) {
     super(message, ErrorCode.Config, request);
   }
+}
+
+/**
+ * Thrown when the circuit breaker is open, before any request is attempted.
+ *
+ * This is a fail-fast signal, not a transport failure: the service was judged
+ * unhealthy, so the request was never sent.
+ */
+export class CircuitOpenError extends CeleroError {
+  override readonly name = "CircuitOpenError";
+
+  /** The circuit that is open, usually an origin. */
+  readonly circuitKey: string;
+
+  /** Milliseconds until the circuit will allow a probe. */
+  readonly retryAfter: number;
+
+  constructor(circuitKey: string, retryAfter: number, request?: ResolvedRequest) {
+    super(
+      `Circuit "${circuitKey}" is open; retry in ${Math.max(0, Math.round(retryAfter))}ms`,
+      ErrorCode.CircuitOpen,
+      request,
+    );
+    this.circuitKey = circuitKey;
+    this.retryAfter = retryAfter;
+  }
+
+  override toJSON(): Record<string, unknown> {
+    return { ...super.toJSON(), circuitKey: this.circuitKey, retryAfter: this.retryAfter };
+  }
+}
+
+/** Narrows an unknown caught value to a {@link CircuitOpenError}. */
+export function isCircuitOpenError(value: unknown): value is CircuitOpenError {
+  return value instanceof CircuitOpenError;
 }
 
 /** Narrows an unknown caught value to a {@link CeleroError}. */

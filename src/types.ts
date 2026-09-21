@@ -28,23 +28,32 @@ export type ResponseType =
   | "blob"
   | "arrayBuffer"
   | "formData"
-  | "stream";
+  | "stream"
+  | "sse"
+  | "ndjson";
 
 /** Strategy used to encode array values in a query string. */
 export type ArrayFormat = "repeat" | "brackets" | "comma" | "indices";
 
-/** A value that can appear in a query string. */
+/** A scalar that can appear in a query string. */
+export type QueryScalar = string | number | boolean | Date | null | undefined;
+
+/**
+ * A value that can appear in a query string.
+ *
+ * Nested objects and arrays are encoded with bracket notation, which is what
+ * JSON:API and Rails-style backends expect.
+ */
 export type QueryValue =
-  | string
-  | number
-  | boolean
-  | Date
-  | null
-  | undefined
-  | ReadonlyArray<string | number | boolean | Date | null | undefined>;
+  | QueryScalar
+  | ReadonlyArray<QueryValue>
+  | { readonly [key: string]: QueryValue };
+
+/** A nested group of query values. */
+export type QueryObject = { readonly [key: string]: QueryValue };
 
 /** Query parameters accepted by {@link RequestOptions.params}. */
-export type QueryParams = Record<string, QueryValue> | URLSearchParams | string;
+export type QueryParams = QueryObject | URLSearchParams | string;
 
 /** Header bag accepted anywhere headers can be supplied. */
 export type HeadersInit_ =
@@ -79,6 +88,13 @@ export interface RequestOptions<T = unknown> {
   /** Query parameters appended to the URL. Merged with client-level params. */
   params?: QueryParams;
 
+  /**
+   * Values for `:name` placeholders in the path.
+   *
+   * Percent-encoded on substitution, so an id cannot break out of its segment.
+   */
+  pathParams?: Record<string, string | number | boolean>;
+
   /** How array values are serialized into the query string. Defaults to `"repeat"`. */
   arrayFormat?: ArrayFormat;
 
@@ -100,6 +116,30 @@ export interface RequestOptions<T = unknown> {
 
   /** Retry policy. `false` or `0` attempts disables retries. */
   retry?: RetryOptions | number | false;
+
+  /**
+   * Response cache policy. A number is shorthand for `{ ttl: n }`.
+   * `false` (the default) disables caching.
+   */
+  responseCache?: CacheOptions | number | false;
+
+  /**
+   * Coalesce identical in-flight requests into one. `true` enables it with
+   * defaults. Disabled by default.
+   */
+  dedup?: DedupOptions | boolean;
+
+  /**
+   * Circuit breaker policy. `true` enables it with defaults.
+   * Disabled by default.
+   */
+  breaker?: BreakerOptions | boolean;
+
+  /**
+   * Validates `response.data` against a Standard Schema (Zod, Valibot,
+   * ArkType). A failure throws {@link ParseError}.
+   */
+  schema?: StandardSchemaV1<unknown, T>;
 
   /**
    * Decides which status codes resolve instead of throwing.
@@ -177,6 +217,12 @@ export interface CeleroResponse<T = unknown> {
   url: string;
   /** Whether the status passed `validateStatus`. */
   ok: boolean;
+
+  /**
+   * True when this response was served from the cache rather than the network.
+   * On a cache hit `raw` is a synthetic `Response` with no body.
+   */
+  cached: boolean;
   /** The underlying `Response`. Its body is already consumed unless `responseType` is `"stream"`. */
   raw: Response;
   /** The request that produced this response. */
@@ -232,6 +278,180 @@ export interface RetryOptions {
   onRetry?: (context: RetryContext) => void | Promise<void>;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Caching                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** A stored response. Plain data so it can be persisted or sent over a wire. */
+export interface CacheEntry<T = unknown> {
+  /** The parsed response body. */
+  data: T;
+  status: number;
+  statusText: string;
+  /** Response headers as entries, since `Headers` is not serializable. */
+  headers: Array<[string, string]>;
+  url: string;
+  /** When this entry was written, as epoch ms. */
+  storedAt: number;
+  /** Fresh until this epoch ms; after it, stale-while-revalidate applies. */
+  staleAt: number;
+  /** Unusable after this epoch ms, except as a revalidation candidate. */
+  expiresAt: number;
+  /** `ETag`, for `If-None-Match` revalidation. */
+  etag?: string;
+  /** `Last-Modified`, for `If-Modified-Since` revalidation. */
+  lastModified?: string;
+}
+
+/**
+ * Backing store for the response cache.
+ *
+ * Methods may be sync or async, so a `Map`, `localStorage` and IndexedDB all
+ * satisfy it.
+ */
+export interface CacheStore {
+  get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>;
+  set(key: string, entry: CacheEntry): void | Promise<void>;
+  delete(key: string): void | Promise<void>;
+  clear(): void | Promise<void>;
+  /** Optional. Enables predicate-based invalidation. */
+  keys?(): string[] | Promise<string[]>;
+}
+
+/** Response cache policy. */
+export interface CacheOptions {
+  /** How long a stored response stays fresh, in ms. Defaults to `0`. */
+  ttl?: number;
+
+  /**
+   * Extra window after `ttl` during which a stale response is served
+   * immediately while a refresh runs in the background. Defaults to `0`.
+   */
+  staleWhileRevalidate?: number;
+
+  /** Methods eligible for caching. Defaults to `["GET", "HEAD"]`. */
+  methods?: ReadonlyArray<string>;
+
+  /** Where entries live. Defaults to a shared in-memory LRU store. */
+  store?: CacheStore;
+
+  /**
+   * Let the response's own `Cache-Control` override `ttl` and
+   * `staleWhileRevalidate`, and honour `no-store`/`no-cache`. Defaults to `true`.
+   */
+  respectCacheControl?: boolean;
+
+  /**
+   * Send `If-None-Match` / `If-Modified-Since` for an expired entry that has a
+   * validator, turning a refetch into a cheap `304`. Defaults to `true`.
+   */
+  revalidate?: boolean;
+
+  /** Headers that vary the cache key. Defaults to accept, accept-language, authorization. */
+  vary?: ReadonlyArray<string>;
+
+  /** Overrides the cache key entirely. */
+  key?: (request: ResolvedRequest) => string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Circuit breaker                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** Circuit breaker state. */
+export type CircuitState = "closed" | "open" | "half-open";
+
+/** Circuit breaker policy. */
+export interface BreakerOptions {
+  /** Consecutive failures that trip the circuit. Defaults to `5`. */
+  failureThreshold?: number;
+
+  /** How long the circuit stays open before a probe, in ms. Defaults to `30_000`. */
+  resetTimeout?: number;
+
+  /** Successful probes needed to close again. Defaults to `1`. */
+  successThreshold?: number;
+
+  /**
+   * Groups requests that share a circuit. Defaults to the URL's origin, so one
+   * failing host does not trip requests to another.
+   */
+  key?: (request: ResolvedRequest) => string;
+
+  /** Decides whether an error counts against the circuit. 4xx does not, by default. */
+  isFailure?: (error: unknown) => boolean;
+
+  /** Called whenever a circuit changes state. */
+  onStateChange?: (state: CircuitState, key: string) => void;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deduplication                                                               */
+/* -------------------------------------------------------------------------- */
+
+/** In-flight request coalescing policy. */
+export interface DedupOptions {
+  /** Methods eligible for coalescing. Defaults to `["GET", "HEAD"]`. */
+  methods?: ReadonlyArray<string>;
+
+  /** Headers that vary the dedup key. Defaults to accept, accept-language, authorization. */
+  vary?: ReadonlyArray<string>;
+
+  /** Overrides the dedup key entirely. */
+  key?: (request: ResolvedRequest) => string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Streaming                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** A single Server-Sent Event. */
+export interface ServerSentEvent {
+  /** The `event:` field, or `"message"` when the server omits it. */
+  event: string;
+  /** The `data:` field, with multi-line payloads joined by newlines. */
+  data: string;
+  /** The `id:` field, when present. */
+  id?: string;
+  /** The `retry:` field in ms, when present. */
+  retry?: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Schema validation                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The Standard Schema v1 interface.
+ *
+ * Declared structurally rather than imported, so the package keeps zero runtime
+ * *and* zero type dependencies while working with Zod, Valibot and ArkType.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown,
+    ) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>;
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+  };
+}
+
+/** The result of a Standard Schema validation. */
+export type StandardSchemaResult<Output> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardSchemaIssue> };
+
+/** A single validation problem. */
+export interface StandardSchemaIssue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+}
+
+/** The output type a schema produces. */
+export type InferSchema<S> = S extends StandardSchemaV1<unknown, infer Output> ? Output : never;
+
 /** A registered interceptor handler pair. */
 export interface Interceptor<V> {
   onFulfilled?: (value: V) => V | Promise<V>;
@@ -251,8 +471,41 @@ export interface InterceptorManager<V> {
   clear(): void;
 }
 
+/** Request options carrying a schema, which drives the response type. */
+export type WithSchema<S extends StandardSchemaV1> = Omit<RequestOptions, "schema"> & {
+  schema: S;
+};
+
+/**
+ * A streaming response.
+ *
+ * Identical to {@link CeleroResponse} except that `data` is an async iterable
+ * consumed with `for await`, and the body is not read up front.
+ */
+export interface StreamResponse<T> extends Omit<CeleroResponse<never>, "data"> {
+  data: AsyncIterable<T>;
+}
+
+/** Manual control over the response cache. */
+export interface CacheController {
+  /** Removes entries by URL, by method+URL, or by predicate over cache keys. */
+  invalidate(
+    target: string | { url: string; method?: string } | ((key: string) => boolean),
+  ): Promise<void>;
+  /** Empties the cache. */
+  clear(): Promise<void>;
+}
+
+/** Read access and manual control over the circuit breaker. */
+export interface CircuitBreakerController {
+  /** Current state for a URL or an explicit circuit key. */
+  stateOf(target: string): CircuitState;
+  /** Forces every circuit closed. */
+  reset(): void;
+}
+
 /** The HTTP client returned by {@link createClient}. */
-export interface celeroClient {
+export interface CeleroClient {
   /** Options this client was created with, after normalization. */
   readonly defaults: ClientOptions;
 
@@ -262,48 +515,89 @@ export interface celeroClient {
     response: InterceptorManager<CeleroResponse>;
   };
 
-  /** Issues a request and resolves with the full response. */
-  request<T = unknown>(
+  /**
+   * Issues a request and resolves with the full response.
+   *
+   * Passing `schema` infers the response type from it; otherwise `<T>` is an
+   * unchecked assertion about what the server returned.
+   */
+  request<S extends StandardSchemaV1>(
     url: string,
-    options?: RequestOptions<T>,
-  ): Promise<CeleroResponse<T>>;
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
+  request<T = unknown>(url: string, options?: RequestOptions<T>): Promise<CeleroResponse<T>>;
 
-  get<T = unknown>(
+  get<S extends StandardSchemaV1>(
     url: string,
-    options?: RequestOptions<T>,
-  ): Promise<CeleroResponse<T>>;
-  delete<T = unknown>(
-    url: string,
-    options?: RequestOptions<T>,
-  ): Promise<CeleroResponse<T>>;
-  head<T = unknown>(
-    url: string,
-    options?: RequestOptions<T>,
-  ): Promise<CeleroResponse<T>>;
-  options<T = unknown>(
-    url: string,
-    options?: RequestOptions<T>,
-  ): Promise<CeleroResponse<T>>;
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
+  get<T = unknown>(url: string, options?: RequestOptions<T>): Promise<CeleroResponse<T>>;
 
+  delete<S extends StandardSchemaV1>(
+    url: string,
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
+  delete<T = unknown>(url: string, options?: RequestOptions<T>): Promise<CeleroResponse<T>>;
+
+  head<T = unknown>(url: string, options?: RequestOptions<T>): Promise<CeleroResponse<T>>;
+
+  options<T = unknown>(url: string, options?: RequestOptions<T>): Promise<CeleroResponse<T>>;
+
+  post<S extends StandardSchemaV1>(
+    url: string,
+    body: unknown,
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
   post<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
   ): Promise<CeleroResponse<T>>;
+
+  put<S extends StandardSchemaV1>(
+    url: string,
+    body: unknown,
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
   put<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
   ): Promise<CeleroResponse<T>>;
+
+  patch<S extends StandardSchemaV1>(
+    url: string,
+    body: unknown,
+    options: WithSchema<S>,
+  ): Promise<CeleroResponse<InferSchema<S>>>;
   patch<T = unknown>(
     url: string,
     body?: unknown,
     options?: RequestOptions<T>,
   ): Promise<CeleroResponse<T>>;
 
+  /** Opens a Server-Sent Events stream and yields each event as it arrives. */
+  sse(url: string, options?: RequestOptions): Promise<StreamResponse<ServerSentEvent>>;
+
+  /** Opens an NDJSON stream and yields each line as parsed JSON. */
+  ndjson<S extends StandardSchemaV1>(
+    url: string,
+    options: WithSchema<S>,
+  ): Promise<StreamResponse<InferSchema<S>>>;
+  ndjson<T = unknown>(
+    url: string,
+    options?: RequestOptions<T>,
+  ): Promise<StreamResponse<T>>;
+
+  /** Manual control over the response cache. */
+  readonly cache: CacheController;
+
+  /** Read access and manual control over the circuit breaker. */
+  readonly breaker: CircuitBreakerController;
+
   /**
    * Creates a child client that inherits this client's defaults and
    * interceptors, with the given overrides applied on top.
    */
-  extend(options?: ClientOptions): celeroClient;
+  extend(options?: ClientOptions): CeleroClient;
 }

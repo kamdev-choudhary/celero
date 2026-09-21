@@ -1,19 +1,25 @@
 import { mergeHeaders } from "./headers.js";
-import type { ClientOptions, RequestOptions, RetryOptions } from "../types.js";
+import type { ClientOptions, RequestOptions } from "../types.js";
 
 /** The default `validateStatus`: 2xx resolves, everything else throws. */
 export function defaultValidateStatus(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
-function mergeRetry(
-  base: RetryOptions | number | false | undefined,
-  override: RetryOptions | number | false | undefined,
-): RetryOptions | number | false | undefined {
+/**
+ * Merges one policy option.
+ *
+ * Two objects merge field by field, so a request can tune a single knob
+ * without restating the client's whole policy. Anything else replaces.
+ */
+function mergePolicy<T>(base: T | undefined, override: T | undefined): T | undefined {
   if (override === undefined) return base;
-  // Two policy objects merge field by field so a request can tune one knob
-  // without restating the client's whole policy.
-  if (typeof base === "object" && base !== null && typeof override === "object" && override !== null) {
+  if (
+    typeof base === "object" &&
+    base !== null &&
+    typeof override === "object" &&
+    override !== null
+  ) {
     return { ...base, ...override };
   }
   return override;
@@ -35,6 +41,9 @@ export function mergeOptions(
     headers: mergeHeaders(defaults.headers, overrides.headers),
     meta: { ...defaults.meta, ...overrides.meta },
     fetchOptions: { ...defaults.fetchOptions, ...overrides.fetchOptions },
-    retry: mergeRetry(defaults.retry, overrides.retry),
+    retry: mergePolicy(defaults.retry, overrides.retry),
+    responseCache: mergePolicy(defaults.responseCache, overrides.responseCache),
+    dedup: mergePolicy(defaults.dedup, overrides.dedup),
+    breaker: mergePolicy(defaults.breaker, overrides.breaker),
   };
 }
