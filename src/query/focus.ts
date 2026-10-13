@@ -82,12 +82,22 @@ export const onlineManager = new EventManager(
   },
 );
 
-/** True when the document is focused, or when there is no document. */
+/**
+ * True when the document is focused, or when there is no document.
+ *
+ * @deprecated Read `focusManager.value` instead. This is the same value behind
+ * a second name, and the manager is what you need anyway to subscribe or to
+ * override the flag in a test.
+ */
 export function isFocused(): boolean {
   return focusManager.value;
 }
 
-/** True when the network is believed to be reachable. */
+/**
+ * True when the network is believed to be reachable.
+ *
+ * @deprecated Read `onlineManager.value` instead — see {@link isFocused}.
+ */
 export function isOnline(): boolean {
   return onlineManager.value;
 }

@@ -1221,6 +1221,9 @@ import {
   parseMaxAge, parseStaleWhileRevalidate,
   defaultBreakerKey, defaultIsFailure,
 
+  // progress
+  sizeOf, countStream, withDownloadProgress,
+
   // building blocks, for custom pipelines
   InterceptorRegistry,
   buildURL, joinURL, isAbsoluteURL, toSearchParams,
@@ -1228,11 +1231,12 @@ import {
   mergeOptions, defaultValidateStatus,
   computeBackoff, parseRetryAfter,
   DEFAULT_RETRY_METHODS, DEFAULT_RETRY_STATUS_CODES,
+  TIMEOUT_REASON,
 } from "celero";
 
 import type {
   ClientOptions, RequestOptions, CeleroClient, CeleroResponse,
-  ResolvedRequest, RetryOptions, RetryContext,
+  ResolvedRequest, RetryOptions, RetryContext, Progress,
   ResponseType, ArrayFormat, HttpMethod, QueryParams, QueryObject,
   FetchLike, Interceptor, InterceptorManager,
   CacheOptions, CacheEntry, CacheStore, CacheController,

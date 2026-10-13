@@ -1,5 +1,5 @@
 import { unref } from "../core/timer.js";
-import { isOnline } from "./focus.js";
+import { onlineManager } from "./focus.js";
 import { notifyManager } from "./notify.js";
 import { replaceEqualDeep } from "./structural.js";
 import { hashKey, type QueryKey } from "./keys.js";
@@ -210,15 +210,17 @@ export class Query<TData = unknown, TError = unknown> {
    * Sharing `#promise` is what makes ten components mounting at once produce
    * one request rather than ten.
    */
-  fetch(options?: QueryOptions<TData, TError, unknown>): Promise<TData> {
+  fetch(options?: QueryOptions<TData, TError, unknown>): Promise<TData | undefined> {
     if (options) this.options = options;
     if (this.#promise) return this.#promise;
 
     // A request that cannot reach the network should wait, not burn retries.
+    // Resolving with the cached data — which may be nothing at all — is why
+    // this returns `TData | undefined` rather than pretending otherwise.
     const networkMode = this.options.networkMode ?? "online";
-    if (networkMode === "online" && !isOnline()) {
+    if (networkMode === "online" && !onlineManager.value) {
       this.#setState({ fetchStatus: "paused" });
-      return Promise.resolve(this.state.data as TData);
+      return Promise.resolve(this.state.data);
     }
 
     const controller = new AbortController();
@@ -275,7 +277,7 @@ export class Query<TData = unknown, TError = unknown> {
    * for the stale attempt to finish costs one round trip and guarantees the
    * result reflects the invalidation.
    */
-  async refetch(options?: QueryOptions<TData, TError, unknown>): Promise<TData> {
+  async refetch(options?: QueryOptions<TData, TError, unknown>): Promise<TData | undefined> {
     const inFlight = this.#promise;
     if (inFlight) await inFlight.catch(() => undefined);
     return this.fetch(options);

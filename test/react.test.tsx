@@ -383,7 +383,7 @@ describe("regressions", () => {
   it("useInfiniteQuery follows a changed queryKey", async () => {
     const client = new QueryClient();
     const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-      items: [`${queryKey[1]}`],
+      items: [`${String(queryKey[1])}`],
       next: null,
     }));
 

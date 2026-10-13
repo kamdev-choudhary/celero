@@ -1,4 +1,5 @@
 import { ConfigError } from "../errors.js";
+import { isPlainObject } from "./object.js";
 import type { ArrayFormat, QueryParams } from "../types.js";
 
 const ABSOLUTE_URL = /^(?:[a-z][a-z\d+\-.]*:)?\/\//i;
@@ -22,14 +23,6 @@ export function joinURL(baseURL: string | undefined, path: string): string {
 
 function encodeValue(value: string | number | boolean | Date): string {
   return value instanceof Date ? value.toISOString() : String(value);
-}
-
-/** True for a plain object that should be walked as nested query params. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value) || value instanceof Date) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
-  return proto === Object.prototype || proto === null;
 }
 
 /** Guards against cycles and pathological nesting in caller-supplied params. */

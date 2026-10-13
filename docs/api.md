@@ -495,6 +495,7 @@ Exported because they are useful on their own, and tree-shaken when unused.
 | `parseRetryAfter` | `(header: string \| null, now?: number) => number \| undefined` |
 | `DEFAULT_RETRY_METHODS` | `readonly string[]` |
 | `DEFAULT_RETRY_STATUS_CODES` | `readonly number[]` |
+| `TIMEOUT_REASON` | `symbol` — the abort reason Celero attaches to its own timeouts, so `signal.reason === TIMEOUT_REASON` distinguishes one from a caller's abort |
 
 ---
 

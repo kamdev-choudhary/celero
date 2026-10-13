@@ -39,6 +39,7 @@ export {
 export { Deduper } from "./core/dedup.js";
 export { DEFAULT_VARY_HEADERS, requestKey } from "./core/key.js";
 export { parseNDJSON, parseSSE } from "./core/stream.js";
+export { TIMEOUT_REASON } from "./core/signal.js";
 export { countStream, sizeOf, withDownloadProgress } from "./core/progress.js";
 
 export {

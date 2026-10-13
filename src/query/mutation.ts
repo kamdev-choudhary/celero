@@ -1,4 +1,4 @@
-import { isOnline } from "./focus.js";
+import { onlineManager } from "./focus.js";
 import { withRetry } from "./retry.js";
 import type { MutationOptions, MutationState } from "./types.js";
 
@@ -81,14 +81,20 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     return this.#paused !== undefined;
   }
 
-  /** Replays a mutation that was paused while offline. */
+  /**
+   * Replays a mutation that was paused while offline.
+   *
+   * Runs unconditionally rather than re-checking connectivity: going back
+   * through the pause path would queue a second set of settlers and leave this
+   * promise — and the original caller's — pending for the page's lifetime.
+   */
   async resume(): Promise<TData> {
     const paused = this.#paused;
     if (!paused) throw new Error("This mutation is not paused");
     this.#paused = undefined;
 
     try {
-      const data = await this.mutate(paused.variables);
+      const data = await this.#execute(paused.variables);
       paused.resolve(data);
       return data;
     } catch (error) {
@@ -101,13 +107,18 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     // Sending a write we know cannot arrive just burns the retry budget and
     // reports a failure the user can do nothing about. Queue it instead.
     const networkMode = this.#options.networkMode ?? "online";
-    if (networkMode === "online" && !isOnline()) {
+    if (networkMode === "online" && !onlineManager.value) {
       return new Promise<TData>((resolve, reject) => {
         this.#paused = { variables, resolve, reject };
         this.#setState({ status: "pending", variables, submittedAt: Date.now() });
       });
     }
 
+    return this.#execute(variables);
+  }
+
+  /** Runs the mutation for real. Always settles. */
+  async #execute(variables: TVariables): Promise<TData> {
     const controller = new AbortController();
     this.#controller = controller;
 

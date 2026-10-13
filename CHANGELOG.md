@@ -74,9 +74,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loop existed three times over; they now live once in `celero/query`'s
   `withRetry`, and `sleep` is shared with the core rather than reimplemented.
   Timer `unref` boilerplate is a single helper.
+- **`fetchQuery`, `ensureQueryData`, `refetchQuery` and `refetch` now return
+  `TData | undefined`.** An offline fetch is paused rather than sent and
+  resolves with whatever is cached, which may be nothing — the previous
+  signature cast that `undefined` to `TData`. Type-level change only; the
+  runtime behaviour is what it always was.
+- `TIMEOUT_REASON` is exported from the package root. It was already the abort
+  reason Celero attaches to its own timeouts, but there was no way to import it
+  and tell that apart from a caller's abort.
+- Deduplicated `isPlainObject`, which existed in both the URL builder and the
+  structural-sharing helper. Dropped a dead `defaultBreakerKey` re-export from
+  `client.ts` (it is exported from the package root, unchanged) and unexported
+  two cache/dedup option resolvers that were only ever used in their own
+  module.
+- **ESLint is wired up** (`npm run lint`), with `typescript-eslint`'s
+  type-checked rules and `eslint-plugin-react-hooks`. Two
+  `eslint-disable-next-line` comments had been sitting in `src/react` with no
+  linter installed to honour them. The first run found a ref written during
+  render in `useMutation`, a ref read during render in `useQuery` (now a
+  `useState` initializer, matching `useMutation`) and a non-simple dependency
+  expression in `useStatus`; all three are fixed.
+- CI and the release workflow now run `lint` and `check:package` (`publint
+  --strict` and `attw --pack`) alongside the existing typecheck, test and
+  build steps. Both were already available as scripts but neither gated
+  anything.
+- Coverage no longer counts type-only and barrel modules, which have no
+  runtime behaviour to exercise.
+
+### Deprecated
+
+- `isFocused()` and `isOnline()` from `celero/query`. Read `focusManager.value`
+  and `onlineManager.value` instead — the same values under one name, and the
+  managers are what you need anyway to subscribe or to override the flag in a
+  test. The functions still work.
 
 ### Fixed
 
+- **Stale-while-revalidate started one background refresh per caller.** Every
+  request that hit a stale entry kicked off its own revalidation, so a burst of
+  four concurrent reads produced four writes against the service the cache
+  exists to shield. Refreshes are now coalesced per cache key.
+- **`resumePausedMutations()` hung forever when still offline.** `resume()`
+  re-entered the connectivity check, queued a second set of settlers and
+  awaited a promise that could never settle — stranding both its own caller and
+  the original one. Resuming now runs the mutation unconditionally, which is
+  what an explicit replay means.
+- **`QueryClient.destroy()` leaked mutations, key defaults and listeners.** It
+  released the query cache but nothing else, so a per-request server client
+  accumulated every mutation it had ever created. `clear()` is unchanged and
+  still only empties the cache.
 - A response wrapped for download progress lost `response.url`, which would
   have reported the pre-redirect URL. The final URL is now threaded through.
 - Cancelling a query or mutation before its function started would hang

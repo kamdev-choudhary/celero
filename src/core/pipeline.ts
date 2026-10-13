@@ -27,6 +27,14 @@ export interface Runtime {
   deduper: Deduper;
   breaker: CircuitBreaker;
   cacheStore: CacheStore;
+  /**
+   * Cache keys with a stale-while-revalidate refresh already in flight.
+   *
+   * Without this every caller that hits the same stale entry starts its own
+   * refresh, so a burst of reads produces a burst of writes against a service
+   * the cache exists to shield.
+   */
+  refreshing: Set<string>;
 }
 
 /** Sends a request over the network, optionally under a supplied signal. */
@@ -44,7 +52,7 @@ interface ResolvedCache extends Required<Omit<CacheOptions, "store" | "key">> {
   key?: (request: ResolvedRequest) => string;
 }
 
-export function resolveCacheOptions(
+function resolveCacheOptions(
   value: CacheOptions | number | false | undefined,
 ): ResolvedCache | undefined {
   if (!value) return undefined;
@@ -61,7 +69,7 @@ export function resolveCacheOptions(
   return typeof value === "number" ? { ...base, ttl: value } : { ...base, ...value };
 }
 
-export function resolveDedupOptions(
+function resolveDedupOptions(
   value: DedupOptions | boolean | undefined,
 ): Required<Omit<DedupOptions, "key">> & { key?: DedupOptions["key"] } | undefined {
   if (!value) return undefined;
@@ -247,12 +255,20 @@ async function withCache(
 
     if (freshness === "stale") {
       // Serve now, refresh behind the caller's back. A failed refresh must not
-      // surface as a rejection on a request that already succeeded.
-      void (async () => {
-        const response = await toNetwork(request);
-        const refreshed = toEntry(response, options, Date.now());
-        if (refreshed) await store.set(key, refreshed);
-      })().catch(() => undefined);
+      // surface as a rejection on a request that already succeeded, and only
+      // one refresh runs per key however many callers hit the stale entry.
+      if (!runtime.refreshing.has(key)) {
+        runtime.refreshing.add(key);
+        void (async () => {
+          try {
+            const response = await toNetwork(request);
+            const refreshed = toEntry(response, options, Date.now());
+            if (refreshed) await store.set(key, refreshed);
+          } finally {
+            runtime.refreshing.delete(key);
+          }
+        })().catch(() => undefined);
+      }
 
       return fromEntry(entry, request);
     }

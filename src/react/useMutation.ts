@@ -49,9 +49,18 @@ export function useMutation<
   const client = useQueryClient(options.client);
 
   // Keep the callbacks current without rebuilding the mutation on every render.
+  // Written after commit rather than during render: mutating a ref while
+  // rendering is unsafe under concurrent rendering, and every caller of these
+  // callbacks — an event handler or the mutation itself — runs post-commit.
   const latestOptions = useRef(options);
-  latestOptions.current = options;
+  useEffect(() => {
+    latestOptions.current = options;
+  });
 
+  // `client.mutation` only stores these callbacks; `latestOptions.current` is
+  // read when one is invoked, which is always after commit, never during this
+  // render — which the rule cannot see.
+  // eslint-disable-next-line react-hooks/refs
   const [mutation] = useState(() =>
     client.mutation<TData, TError, TVariables, TContext>({
       ...options,

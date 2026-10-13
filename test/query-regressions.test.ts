@@ -86,6 +86,61 @@ describe("query regressions", () => {
     expect(settled).toBe(42);
   });
 
+  it("resumePausedMutations settles even when still offline", async () => {
+    const qc = new QueryClient();
+    const mutationFn = vi.fn(async (n: number) => n * 2);
+
+    onlineManager.set(false);
+    const m = qc.mutation({ mutationFn });
+
+    let settled: unknown;
+    void m.mutate(21).then((v) => { settled = v; });
+    await tick();
+    expect(m.getState().isPaused).toBe(true);
+
+    // Connectivity never came back. Resuming must still settle rather than
+    // re-pausing and stranding both promises forever.
+    const race = await Promise.race([
+      qc.resumePausedMutations().then(() => "settled"),
+      tick(150).then(() => "hung"),
+    ]);
+    onlineManager.set(true);
+
+    expect(race).toBe("settled");
+    expect(settled).toBe(42);
+    expect(m.getState().isPaused).toBe(false);
+  });
+
+  it("destroy releases tracked mutations and listeners", async () => {
+    const qc = new QueryClient();
+    qc.mutation({ mutationFn: async () => 1 });
+    qc.mutation({ mutationFn: async () => 2 });
+    qc.setQueryDefaults(["users"], { staleTime: 1000 });
+    await qc.fetchQuery({ queryKey: ["x"], queryFn: async () => 1 });
+
+    expect(qc.mutationCount).toBe(2);
+    expect(qc.size).toBe(1);
+
+    qc.destroy();
+
+    expect(qc.mutationCount).toBe(0);
+    expect(qc.size).toBe(0);
+    expect(qc.getQueryDefaults(["users"])).toBeUndefined();
+  });
+
+  it("an offline fetch with nothing cached resolves undefined, not a fake value", async () => {
+    const qc = new QueryClient();
+    const queryFn = vi.fn(async () => "real");
+
+    onlineManager.set(false);
+    const data = await qc.fetchQuery<string>({ queryKey: ["cold"], queryFn });
+    onlineManager.set(true);
+
+    expect(data).toBeUndefined();
+    expect(queryFn).not.toHaveBeenCalled();
+    expect(qc.getQueryState(["cold"])?.fetchStatus).toBe("paused");
+  });
+
   it("refetchQueries does not error prefilled cache entries", async () => {
     const qc = new QueryClient();
     qc.setQueryData(["prefilled"], { id: 1 });

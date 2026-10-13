@@ -82,7 +82,7 @@ describe("react regressions", () => {
 
   it("keepPreviousData does not leak the old key's data after the new one loads", async () => {
     const client = new QueryClient();
-    const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => `page-${queryKey[1]}`);
+    const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => `page-${String(queryKey[1])}`);
 
     function Pager() {
       const [page, setPage] = useState(1);

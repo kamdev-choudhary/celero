@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createClient } from "../src/client.js";
 import { QueryClient } from "../src/query/client.js";
 import { isCanceledError } from "../src/errors.js";

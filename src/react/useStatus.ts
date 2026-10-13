@@ -19,10 +19,13 @@ export function useIsFetching(
     (onStoreChange: () => void) => queryClient.subscribe(() => onStoreChange()),
     [queryClient],
   );
+  // Filters are usually written inline, so a fresh object arrives every
+  // render; comparing by content keeps the snapshot callback stable.
+  const filtersKey = JSON.stringify(filters ?? null);
   const getSnapshot = useCallback(
     () => queryClient.isFetching(filters),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- filters compared by content below
-    [queryClient, JSON.stringify(filters ?? null)],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content
+    [queryClient, filtersKey],
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

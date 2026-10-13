@@ -14,7 +14,8 @@ export interface ObserverState<TData = unknown, TError = unknown>
 /** Controls returned alongside a subscription. */
 export interface QueryObserverHandle<TData = unknown, TError = unknown> {
   getState(): ObserverState<TData, TError>;
-  refetch(): Promise<TData>;
+  /** Resolves with `undefined` when the fetch was paused for being offline. */
+  refetch(): Promise<TData | undefined>;
   setOptions(options: QueryOptions<TData, TError, unknown>): void;
   unsubscribe(): void;
 }
@@ -194,7 +195,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
   }
 
   /** Forces a fetch that supersedes anything already in flight. */
-  refetch(): Promise<TData> {
+  refetch(): Promise<TData | undefined> {
     return this.#query.refetch(this.#options);
   }
 

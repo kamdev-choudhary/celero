@@ -357,3 +357,46 @@ describe("cache integration", () => {
     expect(fetch.calls).toHaveLength(2);
   });
 });
+
+describe("stale-while-revalidate refresh coalescing", () => {
+  it("runs one background refresh however many callers hit the stale entry", async () => {
+    const fetchImpl = mockFetch(() => jsonResponse({ n: 1 }));
+    const api = createClient({
+      fetch: fetchImpl,
+      baseURL: "https://api.test",
+      responseCache: { ttl: 1, staleWhileRevalidate: 60_000 },
+    });
+
+    await api.get("/thing");
+    await tick();
+
+    await Promise.all([
+      api.get("/thing"),
+      api.get("/thing"),
+      api.get("/thing"),
+      api.get("/thing"),
+    ]);
+    await tick();
+
+    // One priming request plus exactly one refresh, not one refresh per caller.
+    expect(fetchImpl.calls).toHaveLength(2);
+  });
+
+  it("allows a later refresh once the previous one has settled", async () => {
+    const fetchImpl = mockFetch(() => jsonResponse({ n: 1 }));
+    const api = createClient({
+      fetch: fetchImpl,
+      baseURL: "https://api.test",
+      responseCache: { ttl: 1, staleWhileRevalidate: 60_000 },
+    });
+
+    await api.get("/thing");
+    await tick();
+    await api.get("/thing");
+    await tick();
+    await api.get("/thing");
+    await tick();
+
+    expect(fetchImpl.calls).toHaveLength(3);
+  });
+});

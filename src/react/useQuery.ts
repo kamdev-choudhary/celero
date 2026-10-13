@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { QueryClient } from "../query/client.js";
 import type { QueryObserver, ObserverState } from "../query/observer.js";
 import type { QueryOptions } from "../query/types.js";
@@ -9,8 +9,12 @@ export interface UseQueryResult<
   TData = unknown,
   TError = unknown,
 > extends ObserverState<TData, TError> {
-  /** Forces a fetch, ignoring staleness. */
-  refetch: () => Promise<TData>;
+  /**
+   * Forces a fetch, ignoring staleness.
+   *
+   * Resolves with `undefined` when the fetch was paused for being offline.
+   */
+  refetch: () => Promise<TData | undefined>;
 }
 
 /** Options accepted by `useQuery`, plus an optional explicit client. */
@@ -37,11 +41,12 @@ export function useQuery<TData = unknown, TError = unknown>(
 ): UseQueryResult<TData, TError> {
   const client = useQueryClient(options.client);
 
-  // One observer per mounted hook, created lazily so a re-render never makes
-  // another. Creating it is side-effect free; subscribing is what activates it.
-  const observerRef = useRef<QueryObserver<TData, TError> | null>(null);
-  observerRef.current ??= client.watchQuery<TData, TError>(options);
-  const observer = observerRef.current;
+  // One observer per mounted hook: the initializer runs once, so a re-render
+  // never makes another. Creating it is side-effect free; subscribing is what
+  // activates it.
+  const [observer] = useState<QueryObserver<TData, TError>>(() =>
+    client.watchQuery<TData, TError>(options),
+  );
 
   // Applied after every commit, not only on a key change: `select`,
   // `refetchInterval`, `enabled` and the rest must take effect too. The

@@ -1,6 +1,6 @@
 import { ConfigError } from "./errors.js";
 import { InterceptorRegistry } from "./interceptors.js";
-import { CircuitBreaker, defaultBreakerKey } from "./core/breaker.js";
+import { CircuitBreaker } from "./core/breaker.js";
 import { MemoryCacheStore } from "./core/cache.js";
 import { mergeOptions } from "./core/config.js";
 import { Deduper } from "./core/dedup.js";
@@ -296,6 +296,7 @@ export function createClient(options: ClientOptions = {}): CeleroClient {
     deduper: new Deduper(),
     breaker: new CircuitBreaker(breakerOptions),
     cacheStore: cacheOptions?.store ?? new MemoryCacheStore(),
+    refreshing: new Set<string>(),
   };
 
   return build(
@@ -313,5 +314,3 @@ export function createClient(options: ClientOptions = {}): CeleroClient {
  * shared defaults and interceptors are the point of the library.
  */
 export const celero: CeleroClient = createClient();
-
-export { defaultBreakerKey };

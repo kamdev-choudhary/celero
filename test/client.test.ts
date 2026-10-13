@@ -140,7 +140,7 @@ describe("createClient", () => {
     const api = createClient({ fetch });
 
     await api.post("https://api.example.com/u", { a: 1 }, {
-      transformRequest: (body) => `wrapped:${String(body)}`,
+      transformRequest: (body) => `wrapped:${body as string}`,
     });
 
     expect(bodyOf(fetch.calls[0]!)).toBe('wrapped:{"a":1}');

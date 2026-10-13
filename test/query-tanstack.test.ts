@@ -42,7 +42,7 @@ describe("queryOptions helper", () => {
     const qc = new QueryClient();
     const user = await qc.fetchQuery(userQuery("1"));
 
-    expect(user.name).toBe("Ada");
+    expect(user?.name).toBe("Ada");
     // The same definition drives reads and invalidation.
     expect(qc.getQueryData(userQuery("1").queryKey)).toEqual({ id: "1", name: "Ada" });
     await qc.invalidateQueries({ queryKey: userQuery("1").queryKey });

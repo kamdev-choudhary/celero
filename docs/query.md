@@ -127,6 +127,12 @@ await qc.invalidateQueries(["users"]); // reaches ["users", 1], ["users", 1, "po
 | `prefetchQuery` | Warms the cache, swallowing errors |
 | `refetchQuery` | Always fetches, ignoring staleness |
 
+`fetchQuery`, `ensureQueryData`, `refetchQuery` and `refetch` resolve with
+`TData | undefined`. The `undefined` is the offline case: with
+`networkMode: "online"` a fetch is paused rather than sent, and if nothing was
+cached there is nothing to hand back. See
+[Offline behaviour](#offline-behaviour).
+
 ```ts
 // Warm the cache before navigating, so the next screen renders instantly.
 onHover(() => qc.prefetchQuery({ key: ["users", id], fn }));
@@ -355,12 +361,15 @@ On by default. Disable per query with `structuralSharing: false`.
 ```
 
 While offline, a query moves to `fetchStatus: "paused"` instead of failing, and
-a mutation is queued rather than sent. Replay the queue when the network
-returns:
+a mutation is queued rather than sent. A paused fetch resolves with whatever is
+already cached, which may be `undefined` — it does not reject, and it does not
+hang. A mutation resumed with `resumePausedMutations()` is sent unconditionally,
+so its promise always settles even if the connection dropped again. Replay the
+queue when the network returns:
 
 ```ts
 onlineManager.subscribe(() => {
-  if (isOnline()) void queryClient.resumePausedMutations();
+  if (onlineManager.value) void queryClient.resumePausedMutations();
 });
 ```
 
@@ -465,8 +474,9 @@ network faults; query retries suit whole-operation failures.
 
 ## Limitations
 
-- **No framework bindings yet.** `observe` is designed as the hook seam, but
-  React/Vue/Svelte adapters are not included.
+- **React bindings only.** They live in [`celero/react`](react.md). `observe`
+  (and the inert `watchQuery` observer behind it) is the seam a Vue or Svelte
+  adapter would sit on; neither is included.
 - **No suspense integration.**
 - **Cross-tab sync covers writes and invalidations**, not in-flight fetch
   deduplication between tabs.

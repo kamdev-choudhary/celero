@@ -75,9 +75,13 @@ export class Deduper {
       released = true;
       flight.refs -= 1;
       if (flight.refs <= 0) {
-        const timer = unref(setTimeout(() => {
-          if (flight.refs <= 0) flight.controller.abort();
-        }, 0));
+        // Deferred by a tick: a caller that detaches and immediately re-joins
+        // must not lose the shared flight.
+        unref(
+          setTimeout(() => {
+            if (flight.refs <= 0) flight.controller.abort();
+          }, 0),
+        );
       }
     };
 

@@ -8,7 +8,14 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/types.ts", "src/index.ts"],
+      // Type-only and barrel modules emit no runtime behaviour to cover.
+      exclude: [
+        "src/types.ts",
+        "src/index.ts",
+        "src/query/types.ts",
+        "src/query/index.ts",
+        "src/react/index.ts",
+      ],
     },
   },
 });

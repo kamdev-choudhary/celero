@@ -269,10 +269,15 @@ export class QueryClient {
   /* Fetching                                                                */
   /* ---------------------------------------------------------------------- */
 
-  /** Fetches, reusing cached data while it is still fresh. */
+  /**
+   * Fetches, reusing cached data while it is still fresh.
+   *
+   * Resolves with `undefined` when the fetch was paused for being offline and
+   * nothing was cached — see `networkMode`.
+   */
   async fetchQuery<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
-  ): Promise<TData> {
+  ): Promise<TData | undefined> {
     const query = this.#resolve(options);
 
     if (!query.isStale() && query.state.data !== undefined) return query.state.data;
@@ -289,7 +294,7 @@ export class QueryClient {
   /** Returns cached data if present, otherwise fetches it. */
   async ensureQueryData<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
-  ): Promise<TData> {
+  ): Promise<TData | undefined> {
     const cached = this.getQueryData<TData>(options.queryKey);
     if (cached !== undefined) return cached;
     return this.fetchQuery(options);
@@ -298,7 +303,7 @@ export class QueryClient {
   /** Forces a fetch, ignoring staleness. */
   async refetchQuery<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
-  ): Promise<TData> {
+  ): Promise<TData | undefined> {
     return this.#resolve(options).fetch(this.#merge(options));
   }
 
@@ -555,7 +560,10 @@ export class QueryClient {
 
       // Each page is a fresh request, so staleness must not short-circuit it.
       query.invalidate();
-      return query.fetch();
+      // A page load paused for being offline resolves with nothing, so fall
+      // back to the pages already held rather than widening the handle's type.
+      const loaded = await query.fetch();
+      return loaded ?? read() ?? (EMPTY_PAGES as InfiniteData<TData, TPageParam>);
     };
 
     const handle: InfiniteQueryHandle<TData, TPageParam> = {
@@ -695,10 +703,23 @@ export class QueryClient {
     }
   }
 
-  /** Closes the broadcast channel and releases timers. */
+  /**
+   * Releases everything this client holds: the broadcast channel, the cache,
+   * tracked mutations, registered key defaults and every listener.
+   *
+   * Mutations and listeners are not cache entries, so `clear()` leaves them
+   * alone — without releasing them here a per-request server client would
+   * accumulate both for the lifetime of the process.
+   */
   destroy(): void {
     this.#channel?.close();
     this.#channel = undefined;
     this.clear();
+
+    for (const mutation of this.#mutations) mutation.cancel();
+    this.#mutations.clear();
+    this.#keyDefaults.clear();
+    this.#cacheListeners.clear();
+    this.#mutationListeners.clear();
   }
 }
