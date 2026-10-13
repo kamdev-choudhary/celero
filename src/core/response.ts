@@ -5,7 +5,7 @@ import type { ResolvedRequest, ResponseType } from "../types.js";
 /** Statuses that are defined to carry no body, whatever the headers claim. */
 const BODYLESS_STATUSES = new Set([204, 205, 304]);
 
-const JSON_TYPE = /^application\/(?:[\w.\-]+\+)?json\b/i;
+const JSON_TYPE = /^application\/(?:[\w.-]+\+)?json\b/i;
 const TEXT_TYPE = /^(?:text\/|application\/(?:xml|xhtml\+xml|x-www-form-urlencoded|javascript|graphql)\b)/i;
 const FORM_TYPE = /^multipart\/form-data\b/i;
 const NDJSON_TYPE = /^application\/(?:x-)?ndjson\b/i;

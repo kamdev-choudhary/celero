@@ -160,7 +160,7 @@ describe("upload progress", () => {
       fetch: async (url, init) => {
         attempts += 1;
         if (attempts < 3) throw new TypeError("fetch failed");
-        return globalThis.fetch(url, init as RequestInit);
+        return globalThis.fetch(url, init);
       },
     });
 

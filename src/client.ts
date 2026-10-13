@@ -45,7 +45,7 @@ function resolveFetch(explicit: FetchLike | undefined): FetchLike {
     );
   }
 
-  return globalFetch.bind(globalThis) as FetchLike;
+  return globalFetch.bind(globalThis);
 }
 
 /** Merges client and request options into the normalized shape the pipeline uses. */
@@ -86,7 +86,7 @@ function chain<V>(
   let promise = initial;
   for (const handler of handlers) {
     promise = promise.then(
-      handler.onFulfilled as ((value: V) => V | Promise<V>) | undefined,
+      handler.onFulfilled,
       handler.onRejected as ((error: unknown) => V | Promise<V>) | undefined,
     );
   }
@@ -159,7 +159,7 @@ function build(
       responseCache: false,
       dedup: false,
     });
-    return response as unknown as StreamResponse<T>;
+    return response as StreamResponse<T>;
   }
 
   const cache: CacheController = {
@@ -264,7 +264,7 @@ function build(
     },
   };
 
-  return client as unknown as CeleroClient;
+  return client as CeleroClient;
 }
 
 /**

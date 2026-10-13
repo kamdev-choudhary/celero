@@ -58,12 +58,25 @@ export function mockFetch(...responders: Responder[]): MockFetch {
   return fn satisfies FetchLike & { calls: RecordedCall[] };
 }
 
+/**
+ * Layers a default content type under caller-supplied headers.
+ *
+ * `HeadersInit` may be a record, an array of pairs or a `Headers`; spreading
+ * the latter two into an object would produce numeric keys, so they go through
+ * `Headers` instead.
+ */
+function withContentType(contentType: string, headers: HeadersInit | undefined): Headers {
+  const merged = new Headers({ "content-type": contentType });
+  for (const [key, value] of new Headers(headers)) merged.set(key, value);
+  return merged;
+}
+
 /** A JSON response with a sane content type. */
 export function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
     ...init,
-    headers: { "content-type": "application/json", ...init.headers },
+    headers: withContentType("application/json", init.headers),
   });
 }
 
@@ -72,7 +85,7 @@ export function textResponse(body: string, init: ResponseInit = {}): Response {
   return new Response(body, {
     status: 200,
     ...init,
-    headers: { "content-type": "text/plain", ...init.headers },
+    headers: withContentType("text/plain", init.headers),
   });
 }
 

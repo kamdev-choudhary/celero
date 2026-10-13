@@ -154,7 +154,7 @@ export class QueryClient {
    * without repeating it at each call site.
    */
   setQueryDefaults(queryKey: QueryKey, options: Partial<Omit<QueryOptions, "queryKey" | "queryFn">>): void {
-    this.#keyDefaults.set(hashKey(queryKey), options as Partial<QueryOptions>);
+    this.#keyDefaults.set(hashKey(queryKey), options);
   }
 
   /** The defaults that apply to a key, with the longest prefix winning. */
@@ -563,7 +563,7 @@ export class QueryClient {
       // A page load paused for being offline resolves with nothing, so fall
       // back to the pages already held rather than widening the handle's type.
       const loaded = await query.fetch();
-      return loaded ?? read() ?? (EMPTY_PAGES as InfiniteData<TData, TPageParam>);
+      return loaded ?? read() ?? EMPTY_PAGES;
     };
 
     const handle: InfiniteQueryHandle<TData, TPageParam> = {
@@ -674,7 +674,7 @@ export class QueryClient {
     const name = typeof broadcast === "string" ? broadcast : "celero-query";
     this.#channel = new BroadcastChannel(name);
 
-    this.#channel.onmessage = (event: MessageEvent) => {
+    this.#channel.addEventListener("message", (event: MessageEvent) => {
       const message = event.data as
         | { type: "set"; key: QueryKey; data: unknown; updatedAt: number }
         | { type: "invalidate"; filters?: QueryKey };
@@ -691,7 +691,7 @@ export class QueryClient {
       } finally {
         this.#applyingBroadcast = false;
       }
-    };
+    });
   }
 
   #broadcast(message: unknown): void {

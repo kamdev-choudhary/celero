@@ -292,7 +292,7 @@ export class Query<TData = unknown, TError = unknown> {
           signal,
           pageParam: undefined,
           direction: "forward",
-        }) as TData | Promise<TData>,
+        }),
       this.options,
       // Reads are safe to replay, so they retry by default.
       3,

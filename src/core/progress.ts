@@ -117,7 +117,7 @@ export function toCountedBody(
     const stream = encoded.body;
     if (!stream) return undefined;
     return {
-      body: countStream(stream as ReadableStream<Uint8Array>, undefined, onProgress),
+      body: countStream(stream, undefined, onProgress),
       total: undefined,
       contentType: encoded.headers.get("content-type") ?? undefined,
     };
@@ -125,7 +125,7 @@ export function toCountedBody(
 
   if (typeof Blob !== "undefined" && body instanceof Blob) {
     return {
-      body: countStream(body.stream() as ReadableStream<Uint8Array>, body.size, onProgress),
+      body: countStream(body.stream(), body.size, onProgress),
       total: body.size,
     };
   }
@@ -164,7 +164,7 @@ export function withDownloadProgress(
   const header = response.headers.get("content-length");
   const total = header !== null && Number.isFinite(Number(header)) ? Number(header) : undefined;
 
-  return new Response(countStream(response.body as ReadableStream<Uint8Array>, total, onProgress), {
+  return new Response(countStream(response.body, total, onProgress), {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,

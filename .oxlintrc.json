@@ -8,7 +8,53 @@
   },
   "ignorePatterns": ["dist/**", "coverage/**"],
   "rules": {
-    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }]
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+
+    // tsconfig sets `jsx: "react-jsx"`, so React need not be in scope.
+    "react/react-in-jsx-scope": "off",
+
+    // `toSorted()` is ES2023 / Node 20+. package.json declares `node >=18`,
+    // so taking this advice would break the range we claim to support.
+    "unicorn/no-array-sort": "off",
+
+    // The retry loop in `dispatch` and the page loads in infinite queries are
+    // ordered on purpose; concurrency there would be a bug, not a win.
+    "no-await-in-loop": "off",
+
+    // This library's job is turning unknown network payloads into typed
+    // values. Assertions at that boundary are deliberate, and `tsc --noEmit`
+    // governs whether they are sound.
+    "typescript/no-unsafe-type-assertion": "off",
+
+    // Type arguments are spelled out where they document intent at a public
+    // API boundary.
+    "typescript/no-unnecessary-type-arguments": "off",
+
+    // `postMessage()` on a BroadcastChannel takes no `targetOrigin`; the rule
+    // is about `window.postMessage`.
+    "unicorn/require-post-message-target-origin": "off",
+
+    // Settling a promise or recording state inside a `then()` has nothing
+    // meaningful to return.
+    "promise/always-return": "off",
+
+    // Matches any `(req, res)` signature, including test fixtures that are
+    // not Express handlers.
+    "oxc/no-async-endpoint-handlers": "off",
+
+    // Helpers are declared next to their single use on purpose; hoisting them
+    // would separate them from the context that explains them.
+    "unicorn/consistent-function-scoping": "off",
+
+    // `getQueryData<User>(key)` exists so the caller can name the stored type,
+    // the same ergonomic as `api.get<User>()`. The single use is the point.
+    "typescript/no-unnecessary-type-parameters": "off",
+
+    // Trusts DOM lib types that do not hold outside the browser: it called
+    // `navigator.onLine !== false` redundant, but Node's `navigator` has no
+    // `onLine`, so dropping the guard flipped every runtime to "offline".
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-boolean-literal-compare": "off"
   },
   "overrides": [
     {
@@ -19,10 +65,15 @@
       }
     },
     {
+      // Tests reach into internals and assert on loose shapes on purpose.
       "files": ["test/**/*.ts", "test/**/*.tsx"],
       "plugins": ["vitest"],
       "rules": {
-        "typescript/no-explicit-any": "off"
+        "typescript/no-explicit-any": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off",
+        "promise/no-promise-in-callback": "off",
+        "react/globals": "off"
       }
     }
   ]

@@ -383,7 +383,7 @@ describe("regressions", () => {
   it("useInfiniteQuery follows a changed queryKey", async () => {
     const client = new QueryClient();
     const queryFn = vi.fn(async ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-      items: [`${String(queryKey[1])}`],
+      items: [String(queryKey[1])],
       next: null,
     }));
 
@@ -419,7 +419,7 @@ describe("regressions", () => {
         queryKey: ["sel"],
         queryFn: async () => "abc",
         staleTime: 10_000,
-        select: (d) => (upper ? (d as string).toUpperCase() : d) as string,
+        select: (d) => (upper ? d.toUpperCase() : d),
       });
       return (
         <div>
@@ -447,7 +447,7 @@ describe("regressions", () => {
         queryFn: async () => [1, 2, 3],
         staleTime: 10_000,
         // A new array identity on every call; deep-equality must absorb it.
-        select: (d) => (d as number[]).filter((n) => n > 1),
+        select: (d) => d.filter((n) => n > 1),
       });
       return <span>{data?.join(",") ?? "-"}</span>;
     }

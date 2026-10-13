@@ -62,6 +62,8 @@ export const focusManager = new EventManager(true, (notify) => {
 });
 
 export const onlineManager = new EventManager(
+  // `!== false`, not a plain read: Node has a `navigator` with no
+  // `onLine` at all, and `undefined` must mean online, not offline.
   typeof navigator === "undefined" ? true : navigator.onLine !== false,
   (notify) => {
     if (typeof window === "undefined") return undefined;

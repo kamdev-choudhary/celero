@@ -92,8 +92,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "lint": "oxlint --type-aware",
+    "lint:fix": "oxlint --type-aware --fix",
     "typecheck": "tsc --noEmit",
     "check:package": "publint --strict && attw --pack",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build"

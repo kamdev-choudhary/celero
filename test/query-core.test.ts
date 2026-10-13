@@ -313,7 +313,7 @@ describe("observers", () => {
       {
         queryKey: ["s"],
         queryFn: async () => ({ items: [1, 2, 3] }),
-        select: (data) => (data as { items: number[] }).items.length,
+        select: (data) => data.items.length,
       },
       () => {},
     );

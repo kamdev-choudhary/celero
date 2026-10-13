@@ -11,7 +11,7 @@ describe("mutations", () => {
     const states: string[] = [];
 
     const m = qc.mutation<{ id: number }, Error, { name: string }>({
-      mutationFn: async (vars) => ({ id: 1, ...vars }) as never,
+      mutationFn: async (vars) => ({ id: 1, ...vars }),
     });
     m.subscribe((state) => states.push(state.status));
 

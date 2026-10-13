@@ -136,7 +136,7 @@ describe("response interceptors", () => {
     const api = createClient({ baseURL: "https://api.example.com", fetch });
 
     api.interceptors.response.use(undefined, () => {
-      return { data: { fallback: true } } as unknown as CeleroResponse;
+      return { data: { fallback: true } } as CeleroResponse;
     });
 
     const response = await api.get("/x");
