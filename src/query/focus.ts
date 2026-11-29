@@ -96,6 +96,42 @@ export function mustWaitForNetwork(networkMode: NetworkMode | undefined): boolea
 }
 
 /**
+ * True when a *retry* in this network mode has to wait for connectivity.
+ *
+ * Wider than {@link mustWaitForNetwork}: `"offlineFirst"` always makes its
+ * first attempt — a service worker or HTTP cache may answer it — but once that
+ * fails while offline, retrying is as pointless as it is in `"online"` mode.
+ */
+export function mustPauseRetries(networkMode: NetworkMode | undefined): boolean {
+  return networkMode !== "always" && !onlineManager.value;
+}
+
+/**
+ * Resolves once the network is believed reachable.
+ *
+ * Rejects with the signal's reason if it aborts first, so a paused fetch or
+ * mutation stays cancelable while it waits.
+ */
+export function waitForOnline(signal?: AbortSignal): Promise<void> {
+  if (onlineManager.value) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(signal.reason);
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      unsubscribe();
+      reject(signal?.reason);
+    };
+    const unsubscribe = onlineManager.subscribe(() => {
+      if (!onlineManager.value) return;
+      unsubscribe();
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    });
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
  * True when the document is focused, or when there is no document.
  *
  * @deprecated Read `focusManager.value` instead. This is the same value behind

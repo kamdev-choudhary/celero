@@ -1283,11 +1283,11 @@ Things worth knowing before you adopt it:
 ## Development
 
 ```bash
-npm install
-npm run typecheck     # tsc --noEmit
-npm test              # vitest
-npm run test:coverage
-npm run build         # tsdown -> dist/ (ESM + CJS + .d.ts)
+pnpm install
+pnpm typecheck        # tsc --noEmit
+pnpm test             # vitest
+pnpm test:coverage
+pnpm build            # tsdown -> dist/ (ESM + CJS + .d.ts)
 ```
 
 ## License
