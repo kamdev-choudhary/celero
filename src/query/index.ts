@@ -22,7 +22,7 @@ export { Mutation } from "./mutation.js";
 export { QueryObserver, type ObserverState, type QueryObserverHandle } from "./observer.js";
 
 export { hashKey, matchesPrefix, type QueryKey } from "./keys.js";
-export { focusManager, onlineManager, isFocused, isOnline } from "./focus.js";
+export { focusManager, onlineManager, isFocused, isOnline, waitForOnline } from "./focus.js";
 export { storagePersister, type SyncStorage } from "./persist.js";
 
 export {
@@ -34,7 +34,13 @@ export {
   previousPageParam,
 } from "./infinite.js";
 
-export { shouldRetry, retryDelay, withRetry, type RetryPolicy } from "./retry.js";
+export {
+  shouldRetry,
+  retryDelay,
+  withRetry,
+  type RetryNetworkOptions,
+  type RetryPolicy,
+} from "./retry.js";
 
 export type {
   FetchStatus,

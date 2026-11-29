@@ -11,6 +11,11 @@
 export { QueryClientProvider, useQueryClient, type QueryClientProviderProps } from "./context.js";
 export { useQuery, type UseQueryOptions, type UseQueryResult } from "./useQuery.js";
 export {
+  useSuspenseQuery,
+  type UseSuspenseQueryOptions,
+  type UseSuspenseQueryResult,
+} from "./useSuspenseQuery.js";
+export {
   useMutation,
   type UseMutationOptions,
   type UseMutationResult,
