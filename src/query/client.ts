@@ -140,6 +140,19 @@ export class QueryClient {
     return { ...clientDefaults, ...keyDefaults, ...options };
   }
 
+  /**
+   * The options a query would actually run with: client-wide defaults, then
+   * key-prefix defaults, then the given options.
+   *
+   * For bindings that need an effective value before the query exists —
+   * `useSuspenseQuery` reads the effective `staleTime` this way.
+   */
+  defaultQueryOptions<TData = unknown, TError = unknown>(
+    options: QueryOptions<TData, TError, unknown>,
+  ): QueryOptions<TData, TError, unknown> {
+    return this.#merge(options);
+  }
+
   /** Replaces the client-wide defaults. */
   setDefaultOptions(options: QueryClientOptions): void {
     this.#options = { ...this.#options, ...options };
