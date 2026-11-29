@@ -30,7 +30,7 @@ class Boundary extends Component<
           this.setState({ error: undefined });
         }}
       >
-        caught: {String((this.state.error as Error).message)}
+        caught: {(this.state.error as Error).message}
       </button>
     );
   }
@@ -137,7 +137,7 @@ describe("useSuspenseQuery", () => {
     });
 
     function View() {
-      const { data, error } = useSuspenseQuery({ queryKey: ["bg"], queryFn, retry: false });
+      const { data, error } = useSuspenseQuery<string>({ queryKey: ["bg"], queryFn, retry: false });
       return <span>{`${data}${error ? " (refresh failed)" : ""}`}</span>;
     }
 
