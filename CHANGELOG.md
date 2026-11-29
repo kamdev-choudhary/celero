@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`useSuspenseQuery`** in `celero/react`. Suspends until data is
+  available, so `data` is typed `TData` rather than `TData | undefined`, and
+  throws a failed first load to the nearest error boundary. A failed
+  background refetch keeps the last good data instead of tearing the tree
+  down. `staleTime` is clamped to at least one second, so mounting after the
+  suspended fetch does not immediately fetch again; a longer value from the
+  call or from client defaults is kept. While offline it stays suspended until
+  reconnect instead of re-rendering in a loop. Works on React 18 and 19.
+- **`networkMode: "offlineFirst"`** now behaves as documented in other query
+  libraries; previously it was accepted but acted like `"always"`. The first
+  attempt is always made, since a service worker or HTTP cache may answer it,
+  and if it fails while offline the remaining retries pause until the network
+  returns (`fetchStatus: "paused"`, or `isPaused` on a mutation) and then
+  resume by themselves.
+- `queryClient.defaultQueryOptions(options)` returns the options a query would
+  actually run with, client and key-prefix defaults applied.
+- `waitForOnline(signal?)` resolves once the network is reachable, and is
+  cancelable. `withRetry` takes an optional `{ networkMode, onPause,
+  onContinue }` argument to pause retries while offline.
+
 - **`celero/query`** — a framework-agnostic data layer, shipped as a separate
   entry point so the core bundle is unaffected. Covers request caching,
   deduplication, stale-while-revalidate, background refetch (on mount, focus,
@@ -142,6 +162,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`"online"` queries and mutations burned their retry budget when the
+  connection dropped mid-flight.** A retry that comes due while offline now
+  waits for the network, as the mode's documentation already promised.
+- **Canceling a paused query left it `fetchStatus: "paused"`** forever; it now
+  returns to `"idle"`.
 - **`useQuery` dropped client and key-prefix defaults after its first
   re-render.** The hook re-applies the caller's options after every commit,
   and `QueryObserver.setOptions` stored them as-is, so defaults such as

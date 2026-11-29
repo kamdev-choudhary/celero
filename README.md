@@ -1268,7 +1268,7 @@ Things worth knowing before you adopt it:
   [`celero/query`](docs/query.md), with React hooks in
   [`celero/react`](docs/react.md). There are no Vue or Svelte bindings; the
   seam for them is `queryClient.watchQuery()`.
-- **No suspense or devtools UI.**
+- **No devtools UI.** Suspense is supported through `useSuspenseQuery`.
 - **The cache is per-process.** The default store is in-memory and is not
   shared between server instances. Supply your own `CacheStore` for that.
 - **Mutations do not invalidate the cache automatically.** Call

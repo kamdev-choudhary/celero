@@ -104,6 +104,46 @@ handled:
 
 ---
 
+## `useSuspenseQuery`
+
+`useQuery` for [Suspense](https://react.dev/reference/react/Suspense): the
+component suspends until data is available, so `data` is typed `TData`, never
+`undefined`, and there are no loading branches to write.
+
+```tsx
+import { useSuspenseQuery } from "celero/react";
+
+function User({ id }: { id: string }) {
+  const { data } = useSuspenseQuery(userQuery(id)); // data: User
+  return <h1>{data.name}</h1>;
+}
+
+<ErrorBoundary onReset={() => queryClient.resetQueries({ queryKey: ["users"] })}>
+  <Suspense fallback={<Spinner />}>
+    <User id="1" />
+  </Suspense>
+</ErrorBoundary>
+```
+
+- **A failed first load throws** to the nearest error boundary. To retry,
+  reset the query in the boundary's reset handler, as above, so the next render
+  suspends on a fresh fetch instead of rethrowing the cached error.
+- **A failed background refetch does not throw.** Once data exists the
+  component keeps rendering it, with the failure in `error`, exactly as with
+  `useQuery`.
+- **`staleTime` is at least one second.** A suspended component mounts only
+  after its fetch resolves; with `staleTime: 0` that data would already be
+  stale and mounting would fetch it again. A longer `staleTime`, from the call
+  or from client defaults, is kept.
+- **Offline, it stays suspended** until the network returns, then loads — it
+  does not re-render in a loop.
+- `enabled`, `placeholderData` and `keepPreviousData` are not accepted: each
+  means "render without data".
+- Several suspended components with the same key share one request. Works on
+  React 18 and 19.
+
+---
+
 ## `useMutation`
 
 ```tsx
@@ -220,8 +260,9 @@ Returns the nearest provider's client, or the shared one.
 
 ## Not included
 
-- **No suspense integration.** No `useSuspenseQuery`, and `throwOnError` is not
-  implemented — handle errors through `isError` / `error`.
+- **No `useSuspenseInfiniteQuery`, and no `throwOnError` for `useQuery`.** Use
+  `useSuspenseQuery` for error boundaries, or handle errors through `isError` /
+  `error`.
 - **No devtools UI.** `queryClient.subscribe()` emits `added` / `updated` /
   `removed` events, which is the hook one would be built on.
 - **No SSR helpers beyond `dehydrate` / `hydrate`** from the query layer.

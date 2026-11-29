@@ -357,8 +357,25 @@ On by default. Disable per query with `structuralSharing: false`.
 
 ```ts
 { networkMode: "online" }       // default — wait rather than fail
+{ networkMode: "offlineFirst" } // try once anyway, then wait
 { networkMode: "always" }       // ignore connectivity
 ```
+
+| Mode | First attempt while offline | Retry while offline |
+| --- | --- | --- |
+| `"online"` | Not sent: query pauses, mutation queues | Waits for the network |
+| `"offlineFirst"` | Sent | Waits for the network |
+| `"always"` | Sent | Sent |
+
+`"offlineFirst"` suits apps behind a service worker or a warm HTTP cache: the
+request may well be answered without the network, so it is worth one try. If
+that try fails while offline, the remaining retries wait for the connection
+instead of failing one after another, and the fetch shows
+`fetchStatus: "paused"` (a mutation shows `isPaused`) until then. The waiting
+fetch resumes by itself on reconnect and stays cancelable throughout.
+
+The same applies in `"online"` mode when the connection drops mid-flight: a
+retry that comes due offline waits rather than burning the budget.
 
 While offline, a query moves to `fetchStatus: "paused"` instead of failing, and
 a mutation is queued rather than sent. A paused fetch resolves with whatever is
@@ -477,7 +494,8 @@ network faults; query retries suit whole-operation failures.
 - **React bindings only.** They live in [`celero/react`](react.md). `observe`
   (and the inert `watchQuery` observer behind it) is the seam a Vue or Svelte
   adapter would sit on; neither is included.
-- **No suspense integration.**
+- **Suspense is React-only**, via `useSuspenseQuery` in
+  [`celero/react`](react.md).
 - **Cross-tab sync covers writes and invalidations**, not in-flight fetch
   deduplication between tabs.
 - **Persisted data must be JSON-serializable.**
