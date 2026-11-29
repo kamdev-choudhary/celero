@@ -5,9 +5,9 @@ import type {
   ResolvedRequest,
   RetryContext,
 } from "../types.js";
-import { applyRequestTransform, encodeBody } from "./body.js";
-import { defaultValidateStatus } from "./config.js";
-import { parseResponse } from "./response.js";
+import { applyRequestTransform, encodeBody, isStreamBody } from "./body.js";
+import { resolveValidateStatus } from "./config.js";
+import { isStreamingType, parseResponse } from "./response.js";
 import { validateWithSchema } from "./schema.js";
 import {
   isReplayableBody,
@@ -23,10 +23,6 @@ import {
   type ResolvedRetryOptions,
 } from "./retry.js";
 import { createAbortHandle, isAbortError, sleep, type AbortHandle } from "./signal.js";
-
-function isStream(value: unknown): boolean {
-  return typeof ReadableStream !== "undefined" && value instanceof ReadableStream;
-}
 
 function buildInit(
   request: ResolvedRequest,
@@ -55,7 +51,7 @@ function buildInit(
 
   // Streaming uploads are rejected by Node/undici unless `duplex` says so.
   if (options.duplex !== undefined) init.duplex = options.duplex;
-  else if (isStream(body)) init.duplex = "half";
+  else if (isStreamBody(body)) init.duplex = "half";
 
   return init;
 }
@@ -138,8 +134,7 @@ export async function dispatch<T>(
   // A deduped request is driven by the deduper's shared signal, not the
   // caller's: individual callers detach without killing the shared flight.
   const external = signalOverride ?? options.signal;
-  const validateStatus =
-    options.validateStatus === null ? () => true : (options.validateStatus ?? defaultValidateStatus);
+  const validateStatus = resolveValidateStatus(options.validateStatus);
 
   const encoded = encodeBody(request.body, request.method);
   if (encoded.contentType && request.headers["content-type"] === undefined) {
@@ -153,7 +148,7 @@ export async function dispatch<T>(
   // Counting bytes requires a stream body, and a stream cannot be replayed — so
   // it is rebuilt per attempt whenever the source allows it. That keeps upload
   // progress and retries working together instead of silently trading off.
-  const replayable = trackUpload ? isReplayableBody(rawBody) : !isStream(rawBody);
+  const replayable = trackUpload ? isReplayableBody(rawBody) : !isStreamBody(rawBody);
   const maxAttempts = replayable ? policy.attempts + 1 : 1;
 
   if (trackUpload) {
@@ -178,6 +173,9 @@ export async function dispatch<T>(
 
   for (let attempt = 1; ; attempt++) {
     request.attempt = attempt;
+    const retryContext = (
+      outcome: Pick<RetryContext, "error" | "response" | "delay">,
+    ): RetryContext => ({ attempt, maxAttempts, request, ...outcome });
 
     // Check before dispatching. A signal aborted while interceptors were still
     // running would otherwise be handed to `fetch` already-aborted, and not
@@ -200,13 +198,7 @@ export async function dispatch<T>(
       const error = classifyDispatchError(cause, handle, timeout, request, external);
       if (error instanceof CanceledError) throw error;
 
-      const context: RetryContext = {
-        attempt,
-        maxAttempts,
-        request,
-        error,
-        delay: computeBackoff(attempt, policy),
-      };
+      const context = retryContext({ error, delay: computeBackoff(attempt, policy) });
       if (!(await shouldRetry(context, policy))) throw error;
 
       await waitBeforeRetry(context, policy, request, external);
@@ -215,13 +207,7 @@ export async function dispatch<T>(
 
     if (!validateStatus(response.status)) {
       const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-      const context: RetryContext = {
-        attempt,
-        maxAttempts,
-        request,
-        response,
-        delay: computeBackoff(attempt, policy, retryAfter),
-      };
+      const context = retryContext({ response, delay: computeBackoff(attempt, policy, retryAfter) });
 
       if (await shouldRetry(context, policy)) {
         handle.dispose();
@@ -250,8 +236,7 @@ export async function dispatch<T>(
       let data = transform ? await transform(parsed, response) : (parsed as T);
 
       // Streaming bodies are validated per item as they arrive, not here.
-      const streaming = responseType === "sse" || responseType === "ndjson" || responseType === "stream";
-      if (options.schema && !streaming) {
+      if (options.schema && !isStreamingType(responseType)) {
         data = (await validateWithSchema(
           options.schema as never,
           data,

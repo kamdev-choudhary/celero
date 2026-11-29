@@ -162,6 +162,26 @@ function build(
     return response as StreamResponse<T>;
   }
 
+  /** Matches cache keys (`[method, url, vary]` JSON) against a URL target. */
+  const urlMatcher = (target: string | { url: string; method?: string }) => {
+    const { url: path, method: wanted } = typeof target === "string" ? { url: target } : target;
+    const url = buildURL(defaults.baseURL, path, undefined, undefined);
+    const upper = wanted?.toUpperCase();
+    return (key: string): boolean => {
+      // Entries stored under a custom `key` need not be JSON; they simply
+      // cannot match by URL, and must not abort the rest of the sweep.
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(key);
+      } catch {
+        return false;
+      }
+      if (!Array.isArray(parsed)) return false;
+      const [method, keyUrl] = parsed as [unknown, unknown];
+      return keyUrl === url && (upper === undefined || method === upper);
+    };
+  };
+
   const cache: CacheController = {
     async invalidate(target) {
       const store: CacheStore = runtime.cacheStore;
@@ -172,29 +192,7 @@ function build(
         );
       }
 
-      const matches =
-        typeof target === "function"
-          ? target
-          : (key: string): boolean => {
-              const [method, url] = JSON.parse(key) as [string, string];
-              if (typeof target === "string") {
-                return (
-                  url ===
-                  buildURL(defaults.baseURL, target, undefined, undefined)
-                );
-              }
-              const wanted = buildURL(
-                defaults.baseURL,
-                target.url,
-                undefined,
-                undefined,
-              );
-              return (
-                url === wanted &&
-                (!target.method || method === target.method.toUpperCase())
-              );
-            };
-
+      const matches = typeof target === "function" ? target : urlMatcher(target);
       for (const key of keys) {
         if (matches(key)) await store.delete(key);
       }

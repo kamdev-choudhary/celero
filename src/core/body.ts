@@ -3,13 +3,25 @@ import type { ResolvedRequest } from "../types.js";
 /** Methods that must never carry a request body. */
 const BODYLESS_METHODS = new Set(["GET", "HEAD"]);
 
-function isBinaryBody(value: unknown): boolean {
-  return (
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    (typeof Blob !== "undefined" && value instanceof Blob) ||
-    (typeof ReadableStream !== "undefined" && value instanceof ReadableStream)
-  );
+/* -------------------------------------------------------------------------- */
+/* Body classification                                                         */
+/*                                                                             */
+/* `Blob`, `FormData` and `ReadableStream` are not globals on every runtime,   */
+/* so each check guards the constructor before using `instanceof`. Keeping     */
+/* them in one place is what stops encoding, progress and retry from drifting  */
+/* apart on what counts as which kind of body.                                 */
+/* -------------------------------------------------------------------------- */
+
+export function isStreamBody(value: unknown): value is ReadableStream<Uint8Array> {
+  return typeof ReadableStream !== "undefined" && value instanceof ReadableStream;
+}
+
+export function isBlobBody(value: unknown): value is Blob {
+  return typeof Blob !== "undefined" && value instanceof Blob;
+}
+
+export function isFormDataBody(value: unknown): value is FormData {
+  return typeof FormData !== "undefined" && value instanceof FormData;
 }
 
 /**
@@ -21,10 +33,25 @@ function isBinaryBody(value: unknown): boolean {
 function isNativeBody(value: unknown): boolean {
   return (
     typeof value === "string" ||
-    (typeof FormData !== "undefined" && value instanceof FormData) ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
     value instanceof URLSearchParams ||
-    isBinaryBody(value)
+    isBlobBody(value) ||
+    isFormDataBody(value) ||
+    isStreamBody(value)
   );
+}
+
+/**
+ * The bytes of an in-memory body, or `undefined` when they are not available
+ * without encoding (`FormData`) or consuming (`Blob`, streams).
+ */
+export function toBytes(body: BodyInit | undefined): Uint8Array | undefined {
+  if (typeof body === "string") return new TextEncoder().encode(body);
+  if (body instanceof URLSearchParams) return new TextEncoder().encode(body.toString());
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  return undefined;
 }
 
 export interface EncodedBody {
@@ -42,16 +69,11 @@ export interface EncodedBody {
  */
 export function encodeBody(body: unknown, method: string): EncodedBody {
   if (body === undefined || body === null) return { body: undefined };
+  if (!methodAllowsBody(method)) return { body: undefined };
 
-  if (BODYLESS_METHODS.has(method)) return { body: undefined };
-
-  if (typeof body === "string") return { body };
-
-  if (isNativeBody(body)) {
-    // `URLSearchParams` gets its form content type from the runtime; the rest
-    // are opaque bytes we must not label.
-    return { body: body as BodyInit };
-  }
+  // `URLSearchParams` gets its form content type from the runtime; the rest
+  // are opaque bytes we must not label.
+  if (isNativeBody(body)) return { body: body as BodyInit };
 
   return {
     body: JSON.stringify(body),

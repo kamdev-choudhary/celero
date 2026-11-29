@@ -6,6 +6,16 @@ export function defaultValidateStatus(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
+const ACCEPT_ANY_STATUS = (): boolean => true;
+
+/** Expands `validateStatus`: `null` accepts every status, unset means 2xx. */
+export function resolveValidateStatus(
+  option: ClientOptions["validateStatus"],
+): (status: number) => boolean {
+  if (option === null) return ACCEPT_ANY_STATUS;
+  return option ?? defaultValidateStatus;
+}
+
 /**
  * Merges one policy option.
  *

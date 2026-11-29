@@ -8,10 +8,14 @@ import {
   previousPageParam,
 } from "./infinite.js";
 import { hashKey, matchesPrefix, type QueryKey } from "./keys.js";
-import { notifyManager } from "./notify.js";
+import { Listeners, notifyManager } from "./notify.js";
 import { Mutation } from "./mutation.js";
-import { QueryObserver, type ObserverState, type QueryObserverHandle } from "./observer.js";
-import { Query } from "./query.js";
+import {
+  QueryObserver,
+  type ObserverState,
+  type QueryObserverHandle,
+} from "./observer.js";
+import { Query, createQueryState } from "./query.js";
 import type {
   InfiniteData,
   InfiniteQueryOptions,
@@ -42,23 +46,12 @@ const CACHE_VERSION = 1;
 
 const EMPTY_PAGES = { pages: [], pageParams: [] };
 
-const EMPTY_STATE: QueryState = {
-  status: "pending",
-  fetchStatus: "idle",
-  data: undefined,
-  error: undefined,
-  dataUpdatedAt: 0,
-  errorUpdatedAt: 0,
-  failureCount: 0,
-  isSuccess: false,
-  isError: false,
-  isPending: true,
-  isStale: true,
-  isFetching: false,
-  isLoading: false,
-  isRefetching: false,
-  isPlaceholder: false,
-};
+/** What an infinite handle reports before its first page has loaded. */
+const EMPTY_STATE: QueryState = createQueryState();
+
+type CrossTabMessage =
+  | { type: "set"; key: QueryKey; data: unknown; updatedAt: number }
+  | { type: "invalidate"; filters?: QueryKey };
 
 /**
  * A paginated resource with its options already bound.
@@ -82,7 +75,9 @@ export interface InfiniteQueryHandle<TData = unknown, TPageParam = unknown> {
   fetchPreviousPage(): Promise<InfiniteData<TData, TPageParam>>;
   /** Discards every page and reloads from the first. */
   refetch(): Promise<InfiniteData<TData, TPageParam>>;
-  subscribe(listener: (handle: InfiniteQueryHandle<TData, TPageParam>) => void): () => void;
+  subscribe(
+    listener: (handle: InfiniteQueryHandle<TData, TPageParam>) => void,
+  ): () => void;
 }
 
 /**
@@ -95,9 +90,13 @@ export interface InfiniteQueryHandle<TData = unknown, TPageParam = unknown> {
 export class QueryClient {
   readonly #queries = new Map<string, Query>();
   readonly #mutations = new Set<Mutation<never, never, never, never>>();
-  readonly #keyDefaults = new Map<string, Partial<QueryOptions>>();
-  readonly #cacheListeners = new Set<(event: QueryCacheEvent) => void>();
-  readonly #mutationListeners = new Set<() => void>();
+  /** Keyed by hash; the prefix is kept parsed so lookups never re-decode it. */
+  readonly #keyDefaults = new Map<
+    string,
+    { prefix: QueryKey; options: Partial<QueryOptions> }
+  >();
+  readonly #cacheListeners = new Listeners<[QueryCacheEvent]>();
+  readonly #mutationListeners = new Listeners();
   #options: QueryClientOptions;
   #channel: BroadcastChannel | undefined;
   #applyingBroadcast = false;
@@ -112,7 +111,11 @@ export class QueryClient {
   /* ---------------------------------------------------------------------- */
 
   /** Every query currently in the cache. */
-  getAll(): Array<{ queryKey: QueryKey; state: QueryState; isActive: boolean }> {
+  getAll(): Array<{
+    queryKey: QueryKey;
+    state: QueryState;
+    isActive: boolean;
+  }> {
     return [...this.#queries.values()].map((query) => ({
       queryKey: query.queryKey,
       state: query.state,
@@ -153,8 +156,11 @@ export class QueryClient {
    * Lets one place declare "anything under `["users"]` is fresh for a minute"
    * without repeating it at each call site.
    */
-  setQueryDefaults(queryKey: QueryKey, options: Partial<Omit<QueryOptions, "queryKey" | "queryFn">>): void {
-    this.#keyDefaults.set(hashKey(queryKey), options);
+  setQueryDefaults(
+    queryKey: QueryKey,
+    options: Partial<Omit<QueryOptions, "queryKey" | "queryFn">>,
+  ): void {
+    this.#keyDefaults.set(hashKey(queryKey), { prefix: queryKey, options });
   }
 
   /** The defaults that apply to a key, with the longest prefix winning. */
@@ -162,10 +168,9 @@ export class QueryClient {
     let matched: Partial<QueryOptions> | undefined;
     let matchedLength = -1;
 
-    for (const [hash, defaults] of this.#keyDefaults) {
-      const prefix = JSON.parse(hash) as QueryKey;
-      if (matchesPrefix(queryKey, prefix) && prefix.length > matchedLength) {
-        matched = defaults;
+    for (const { prefix, options } of this.#keyDefaults.values()) {
+      if (prefix.length > matchedLength && matchesPrefix(queryKey, prefix)) {
+        matched = options;
         matchedLength = prefix.length;
       }
     }
@@ -179,31 +184,42 @@ export class QueryClient {
    * `useIsMutating` built on the query channel would never hear about them.
    */
   subscribeMutations(listener: () => void): () => void {
-    this.#mutationListeners.add(listener);
-    return () => this.#mutationListeners.delete(listener);
+    return this.#mutationListeners.add(listener);
   }
 
   #emitMutation(): void {
-    for (const listener of this.#mutationListeners) notifyManager.schedule(listener);
+    this.#mutationListeners.schedule();
   }
 
   /** Subscribes to cache activity. The hook devtools and logging sit on. */
   subscribe(listener: (event: QueryCacheEvent) => void): () => void {
-    this.#cacheListeners.add(listener);
-    return () => this.#cacheListeners.delete(listener);
+    return this.#cacheListeners.add(listener);
   }
 
   #emit(type: QueryCacheEvent["type"], query: Query): void {
     if (this.#cacheListeners.size === 0) return;
-    const event: QueryCacheEvent = { type, queryKey: query.queryKey, state: query.state };
-    for (const listener of this.#cacheListeners) notifyManager.schedule(() => listener(event));
+    this.#cacheListeners.schedule({
+      type,
+      queryKey: query.queryKey,
+      state: query.state,
+    });
   }
 
-  /** Finds or creates the query for these options. */
-  #resolve<TData, TError>(options: QueryOptions<TData, TError, unknown>): Query<TData, TError> {
-    const hash = hashKey(options.queryKey);
-    const merged = this.#merge(options);
-    const existing = this.#queries.get(hash) as Query<TData, TError> | undefined;
+  /** Finds or creates the query for these options, applying defaults. */
+  #resolve<TData, TError>(
+    options: QueryOptions<TData, TError, unknown>,
+  ): Query<TData, TError> {
+    return this.#obtain(this.#merge(options));
+  }
+
+  /** Finds or creates the query for options that already carry defaults. */
+  #obtain<TData, TError>(
+    merged: QueryOptions<TData, TError, unknown>,
+  ): Query<TData, TError> {
+    const hash = hashKey(merged.queryKey);
+    const existing = this.#queries.get(hash) as
+      | Query<TData, TError>
+      | undefined;
 
     if (existing) {
       existing.options = merged;
@@ -238,7 +254,11 @@ export class QueryClient {
     // times with backoff is the opposite of helpful.
     (queryFn as { noFetcher?: boolean }).noFetcher = true;
 
-    return this.#resolve<unknown, unknown>({ queryKey: key, queryFn, retry: false });
+    return this.#resolve<unknown, unknown>({
+      queryKey: key,
+      queryFn,
+      retry: false,
+    });
   }
 
   /** Reads cached data without fetching. */
@@ -280,8 +300,9 @@ export class QueryClient {
   ): Promise<TData | undefined> {
     const query = this.#resolve(options);
 
-    if (!query.isStale() && query.state.data !== undefined) return query.state.data;
-    return query.fetch(this.#merge(options));
+    if (!query.isStale() && query.state.data !== undefined)
+      return query.state.data;
+    return query.fetch();
   }
 
   /** Warms the cache without caring about the result. */
@@ -304,7 +325,7 @@ export class QueryClient {
   async refetchQuery<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
   ): Promise<TData | undefined> {
-    return this.#resolve(options).fetch(this.#merge(options));
+    return this.#resolve(options).fetch();
   }
 
   /* ---------------------------------------------------------------------- */
@@ -322,17 +343,9 @@ export class QueryClient {
     listener: (state: ObserverState<TData, TError>) => void,
   ): QueryObserverHandle<TData, TError> {
     const observer = this.watchQuery(options);
-    const unsubscribe = observer.subscribe(listener);
-
-    return {
-      getState: () => observer.getState(),
-      refetch: () => observer.refetch(),
-      setOptions: (next) => observer.setOptions(this.#merge(next)),
-      unsubscribe: () => {
-        unsubscribe();
-        observer.destroy();
-      },
-    };
+    observer.subscribe(listener);
+    // `unsubscribe` is `destroy`, which drops this listener along with the rest.
+    return observer.handle();
   }
 
   /**
@@ -344,7 +357,11 @@ export class QueryClient {
   watchQuery<TData = unknown, TError = unknown>(
     options: QueryOptions<TData, TError, unknown>,
   ): QueryObserver<TData, TError> {
-    return new QueryObserver<TData, TError>(this.#merge(options), (next) => this.#resolve(next));
+    return new QueryObserver<TData, TError>(
+      options,
+      (merged) => this.#obtain(merged),
+      (next) => this.#merge(next),
+    );
   }
 
   /* ---------------------------------------------------------------------- */
@@ -365,8 +382,15 @@ export class QueryClient {
       }
       if (normalized.type === "active" && !query.isActive) return false;
       if (normalized.type === "inactive" && query.isActive) return false;
-      if (normalized.stale !== undefined && query.isStale() !== normalized.stale) return false;
-      if (normalized.predicate && !normalized.predicate({ queryKey: query.queryKey, state: query.state })) {
+      if (
+        normalized.stale !== undefined &&
+        query.isStale() !== normalized.stale
+      )
+        return false;
+      if (
+        normalized.predicate &&
+        !normalized.predicate({ queryKey: query.queryKey, state: query.state })
+      ) {
         return false;
       }
       return true;
@@ -389,7 +413,10 @@ export class QueryClient {
         .map((query) => query.refetch().catch(() => undefined)),
     );
 
-    this.#broadcast({ type: "invalidate", filters: Array.isArray(filters) ? filters : undefined });
+    this.#broadcast({
+      type: "invalidate",
+      filters: Array.isArray(filters) ? filters : undefined,
+    });
   }
 
   /** Refetches matching queries immediately, watched or not. */
@@ -419,14 +446,19 @@ export class QueryClient {
   getQueryState<TData = unknown, TError = unknown>(
     queryKey: QueryKey,
   ): QueryState<TData, TError> | undefined {
-    return this.#queries.get(hashKey(queryKey))?.state as QueryState<TData, TError> | undefined;
+    return this.#queries.get(hashKey(queryKey))?.state as
+      | QueryState<TData, TError>
+      | undefined;
   }
 
   /** Reads every match, as `[queryKey, data]` pairs. */
   getQueriesData<TData = unknown>(
     filters?: QueryFilters | QueryKey,
   ): Array<[QueryKey, TData | undefined]> {
-    return this.#match(filters).map((query) => [query.queryKey, query.state.data as TData]);
+    return this.#match(filters).map((query) => [
+      query.queryKey,
+      query.state.data as TData,
+    ]);
   }
 
   /** Writes to every match. Useful for applying one change across a list. */
@@ -436,7 +468,14 @@ export class QueryClient {
   ): void {
     notifyManager.batch(() => {
       for (const query of this.#match(filters)) {
-        (query as Query<TData>).setData(updater);
+        const data = (query as Query<TData>).setData(updater);
+        // Same cross-tab contract as `setQueryData`: a bulk write is still a write.
+        this.#broadcast({
+          type: "set",
+          key: query.queryKey,
+          data,
+          updatedAt: query.state.dataUpdatedAt,
+        });
       }
     });
   }
@@ -455,7 +494,9 @@ export class QueryClient {
 
   /** How many matching queries are fetching. For a global loading indicator. */
   isFetching(filters?: QueryFilters | QueryKey): number {
-    return this.#match(filters).filter((query) => query.state.fetchStatus === "fetching").length;
+    return this.#match(filters).filter(
+      (query) => query.state.fetchStatus === "fetching",
+    ).length;
   }
 
   /** How many mutations this client is tracking. Exposed so leaks are testable. */
@@ -475,7 +516,9 @@ export class QueryClient {
   /** Runs mutations that were paused while offline. */
   async resumePausedMutations(): Promise<void> {
     const paused = [...this.#mutations].filter((mutation) => mutation.isPaused);
-    await Promise.all(paused.map((mutation) => mutation.resume().catch(() => undefined)));
+    await Promise.all(
+      paused.map((mutation) => mutation.resume().catch(() => undefined)),
+    );
   }
 
   /** Empties the cache and releases every timer. */
@@ -494,22 +537,27 @@ export class QueryClient {
   /* ---------------------------------------------------------------------- */
 
   /** Creates a mutation. Call `.mutate(variables)` to run it. */
-  mutation<TData = unknown, TError = unknown, TVariables = void, TContext = unknown>(
+  mutation<
+    TData = unknown,
+    TError = unknown,
+    TVariables = void,
+    TContext = unknown,
+  >(
     options: MutationOptions<TData, TError, TVariables, TContext>,
   ): {
     mutate: (variables: TVariables) => Promise<TData>;
     cancel: () => void;
     reset: () => void;
-    subscribe: (listener: (state: MutationState<TData, TError, TVariables>) => void) => () => void;
+    subscribe: (
+      listener: (state: MutationState<TData, TError, TVariables>) => void,
+    ) => () => void;
     getState: () => MutationState<TData, TError, TVariables>;
     dispose: () => void;
   } {
-    const merged = { ...this.#options.mutations, ...options } as MutationOptions<
-      TData,
-      TError,
-      TVariables,
-      TContext
-    >;
+    const merged = {
+      ...this.#options.mutations,
+      ...options,
+    } as MutationOptions<TData, TError, TVariables, TContext>;
     const mutation = new Mutation<TData, TError, TVariables, TContext>(merged);
     const tracked = mutation as unknown as Mutation<never, never, never, never>;
     this.#mutations.add(tracked);
@@ -547,14 +595,19 @@ export class QueryClient {
   infiniteQuery<TData = unknown, TError = unknown, TPageParam = unknown>(
     options: InfiniteQueryOptions<TData, TError, TPageParam>,
   ): InfiniteQueryHandle<TData, TPageParam> {
-    const read = () => this.getQueryData<InfiniteData<TData, TPageParam>>(options.queryKey);
+    const read = () =>
+      this.getQueryData<InfiniteData<TData, TPageParam>>(options.queryKey);
 
     const load = async (
       direction: "forward" | "backward",
       param: TPageParam,
     ): Promise<InfiniteData<TData, TPageParam>> => {
       const query = this.#resolve<InfiniteData<TData, TPageParam>, TError>({
-        ...(options as unknown as QueryOptions<InfiniteData<TData, TPageParam>, TError, unknown>),
+        ...(options as unknown as QueryOptions<
+          InfiniteData<TData, TPageParam>,
+          TError,
+          unknown
+        >),
         queryFn: infiniteQueryFn(options, read, direction, param) as never,
       });
 
@@ -564,6 +617,15 @@ export class QueryClient {
       // back to the pages already held rather than widening the handle's type.
       const loaded = await query.fetch();
       return loaded ?? read() ?? EMPTY_PAGES;
+    };
+
+    const page = async (direction: "forward" | "backward") => {
+      const param =
+        direction === "forward"
+          ? nextPageParam(read(), options)
+          : previousPageParam(read(), options);
+      if (param === NO_MORE_PAGES) return read() ?? EMPTY_PAGES;
+      return load(direction, param);
     };
 
     const handle: InfiniteQueryHandle<TData, TPageParam> = {
@@ -584,30 +646,29 @@ export class QueryClient {
       },
       getState: () => {
         const query = this.#queries.get(hashKey(options.queryKey));
-        return (query?.state ?? EMPTY_STATE) as QueryState<InfiniteData<TData, TPageParam>, TError>;
+        return (query?.state ?? EMPTY_STATE) as QueryState<
+          InfiniteData<TData, TPageParam>,
+          TError
+        >;
       },
       fetch: async () => {
         const existing = read();
         if (existing && existing.pages.length > 0) return existing;
         return load("forward", options.initialPageParam);
       },
-      fetchNextPage: async () => {
-        const param = nextPageParam(read(), options);
-        if (param === NO_MORE_PAGES) return read() ?? EMPTY_PAGES;
-        return load("forward", param);
-      },
-      fetchPreviousPage: async () => {
-        const param = previousPageParam(read(), options);
-        if (param === NO_MORE_PAGES) return read() ?? EMPTY_PAGES;
-        return load("backward", param);
-      },
+      fetchNextPage: () => page("forward"),
+      fetchPreviousPage: () => page("backward"),
       refetch: async () => {
         this.removeQueries({ queryKey: options.queryKey, exact: true });
         return load("forward", options.initialPageParam);
       },
       subscribe: (listener) => {
         const query = this.#resolve<InfiniteData<TData, TPageParam>, TError>(
-          options as unknown as QueryOptions<InfiniteData<TData, TPageParam>, TError, unknown>,
+          options as unknown as QueryOptions<
+            InfiniteData<TData, TPageParam>,
+            TError,
+            unknown
+          >,
         );
         return query.subscribe(() => listener(handle));
       },
@@ -626,7 +687,10 @@ export class QueryClient {
       version: CACHE_VERSION,
       savedAt: Date.now(),
       entries: [...this.#queries.values()]
-        .filter((query) => query.state.status === "success" && query.state.data !== undefined)
+        .filter(
+          (query) =>
+            query.state.status === "success" && query.state.data !== undefined,
+        )
         .map((query) => ({
           queryKey: query.queryKey,
           data: query.state.data,
@@ -649,7 +713,10 @@ export class QueryClient {
     for (const entry of cache.entries) {
       if (now - entry.dataUpdatedAt > maxAge) continue;
 
-      this.#placeholder(entry.queryKey).setData(entry.data, entry.dataUpdatedAt);
+      this.#placeholder(entry.queryKey).setData(
+        entry.data,
+        entry.dataUpdatedAt,
+      );
     }
   }
 
@@ -675,9 +742,7 @@ export class QueryClient {
     this.#channel = new BroadcastChannel(name);
 
     this.#channel.addEventListener("message", (event: MessageEvent) => {
-      const message = event.data as
-        | { type: "set"; key: QueryKey; data: unknown; updatedAt: number }
-        | { type: "invalidate"; filters?: QueryKey };
+      const message = event.data as CrossTabMessage;
 
       // Guard against echoing a message straight back out again.
       this.#applyingBroadcast = true;
@@ -694,7 +759,7 @@ export class QueryClient {
     });
   }
 
-  #broadcast(message: unknown): void {
+  #broadcast(message: CrossTabMessage): void {
     if (!this.#channel || this.#applyingBroadcast) return;
     try {
       this.#channel.postMessage(message);

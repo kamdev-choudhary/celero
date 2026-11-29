@@ -151,4 +151,37 @@ describe("query regressions", () => {
     expect(qc.getQueryState(["prefilled"])?.isError).toBe(false);
     expect(qc.getQueryData(["prefilled"])).toEqual({ id: 1 });
   });
+
+  it("observer.setOptions keeps client defaults (useQuery re-render path)", async () => {
+    const qc = new QueryClient({ queries: { staleTime: 60_000 } });
+    const queryFn = vi.fn(async () => 1);
+
+    const observer = qc.watchQuery({ queryKey: ["defaults"], queryFn });
+    const off = observer.subscribe(() => {});
+    await tick();
+
+    // What useQuery does after every commit: pass only the caller's options.
+    observer.setOptions({ queryKey: ["defaults"], queryFn });
+    await observer.refetch();
+
+    expect(qc.getQueryState(["defaults"])?.isStale).toBe(false);
+    off();
+  });
+
+  it("observer.setOptions keeps key-prefix defaults", async () => {
+    const qc = new QueryClient();
+    qc.setQueryDefaults(["users"], { refetchOnWindowFocus: false });
+    const queryFn = vi.fn(async () => 1);
+
+    const handle = qc.observe({ queryKey: ["users", 1], queryFn }, () => {});
+    await tick();
+    handle.setOptions({ queryKey: ["users", 1], queryFn });
+
+    focusManager.set(false);
+    focusManager.set(true);
+    await tick();
+
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    handle.unsubscribe();
+  });
 });

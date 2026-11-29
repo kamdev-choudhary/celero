@@ -2,6 +2,11 @@ import { ParseError } from "../errors.js";
 import { parseNDJSON, parseSSE } from "./stream.js";
 import type { ResolvedRequest, ResponseType } from "../types.js";
 
+/** True for response types whose `data` is consumed incrementally. */
+export function isStreamingType(responseType: ResponseType): boolean {
+  return responseType === "stream" || responseType === "sse" || responseType === "ndjson";
+}
+
 /** Statuses that are defined to carry no body, whatever the headers claim. */
 const BODYLESS_STATUSES = new Set([204, 205, 304]);
 

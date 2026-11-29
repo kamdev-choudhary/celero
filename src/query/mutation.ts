@@ -1,4 +1,5 @@
-import { onlineManager } from "./focus.js";
+import { mustWaitForNetwork } from "./focus.js";
+import { Listeners } from "./notify.js";
 import { withRetry } from "./retry.js";
 import type { MutationOptions, MutationState } from "./types.js";
 
@@ -9,7 +10,12 @@ import type { MutationOptions, MutationState } from "./types.js";
  * updates safe: whatever `onMutate` returns is handed back to `onError`, so a
  * rollback always has the exact prior value to restore.
  */
-export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, TContext = unknown> {
+export class Mutation<
+  TData = unknown,
+  TError = unknown,
+  TVariables = unknown,
+  TContext = unknown,
+> {
   state: MutationState<TData, TError, TVariables> = {
     status: "idle",
     data: undefined,
@@ -24,7 +30,9 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
   };
 
   readonly #options: MutationOptions<TData, TError, TVariables, TContext>;
-  readonly #listeners = new Set<(state: MutationState<TData, TError, TVariables>) => void>();
+  readonly #listeners = new Listeners<
+    [MutationState<TData, TError, TVariables>]
+  >();
   #controller: AbortController | undefined;
   /**
    * Set while this mutation waits for the network.
@@ -44,9 +52,10 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     this.#options = options;
   }
 
-  subscribe(listener: (state: MutationState<TData, TError, TVariables>) => void): () => void {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+  subscribe(
+    listener: (state: MutationState<TData, TError, TVariables>) => void,
+  ): () => void {
+    return this.#listeners.add(listener);
   }
 
   #setState(patch: Partial<MutationState<TData, TError, TVariables>>): void {
@@ -57,7 +66,7 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
     state.isSuccess = state.status === "success";
     state.isError = state.status === "error";
     state.isPaused = this.#paused !== undefined;
-    for (const listener of this.#listeners) listener(this.state);
+    this.#listeners.emit(state);
   }
 
   /** Aborts an in-flight mutation. */
@@ -106,11 +115,14 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
   async mutate(variables: TVariables): Promise<TData> {
     // Sending a write we know cannot arrive just burns the retry budget and
     // reports a failure the user can do nothing about. Queue it instead.
-    const networkMode = this.#options.networkMode ?? "online";
-    if (networkMode === "online" && !onlineManager.value) {
+    if (mustWaitForNetwork(this.#options.networkMode)) {
       return new Promise<TData>((resolve, reject) => {
         this.#paused = { variables, resolve, reject };
-        this.#setState({ status: "pending", variables, submittedAt: Date.now() });
+        this.#setState({
+          status: "pending",
+          variables,
+          submittedAt: Date.now(),
+        });
       });
     }
 
@@ -139,7 +151,8 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
 
     try {
       const data = await withRetry<TData, TError>(
-        () => this.#options.mutationFn(variables, { signal: controller.signal }),
+        () =>
+          this.#options.mutationFn(variables, { signal: controller.signal }),
         this.#options,
         // Writes are not safe to replay, so they do not retry by default.
         0,
@@ -155,7 +168,12 @@ export class Mutation<TData = unknown, TError = unknown, TVariables = unknown, T
       // `onError` receives the context from `onMutate`, which is what a
       // rollback needs to restore the previous value.
       await this.#options.onError?.(error as TError, variables, context);
-      await this.#options.onSettled?.(undefined, error as TError, variables, context);
+      await this.#options.onSettled?.(
+        undefined,
+        error as TError,
+        variables,
+        context,
+      );
       throw error;
     }
   }

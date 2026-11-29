@@ -224,6 +224,54 @@ describe("cache integration", () => {
     expect(second.cached).toBe(false);
   });
 
+  it("applies a 304's Cache-Control to the renewed entry (RFC 9111 §4.3.4)", async () => {
+    const fetch = mockFetch(
+      jsonResponse({ id: 1 }, { headers: { etag: '"v1"', "cache-control": "max-age=0" } }),
+      new Response(null, { status: 304, headers: { etag: '"v1"', "cache-control": "max-age=60" } }),
+    );
+    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: { ttl: 0 } });
+
+    await api.get("/users/1");
+    await api.get("/users/1"); // revalidates; the 304 grants a minute
+    const third = await api.get("/users/1");
+
+    expect(fetch.calls).toHaveLength(2);
+    expect(third.cached).toBe(true);
+    expect(third.headers.get("cache-control")).toBe("max-age=60");
+  });
+
+  it("adopts a validator rotated by a 304", async () => {
+    const fetch = mockFetch(
+      jsonResponse({ id: 1 }, { headers: { etag: '"v1"' } }),
+      new Response(null, { status: 304, headers: { etag: '"v2"' } }),
+    );
+    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: { ttl: 0 } });
+
+    await api.get("/users/1");
+    await api.get("/users/1");
+    await api.get("/users/1");
+
+    expect(
+      (fetch.calls[2]!.init.headers as Record<string, string>)["if-none-match"],
+    ).toBe('"v2"');
+  });
+
+  it("serves the held body but drops the entry when a 304 says no-store", async () => {
+    const fetch = mockFetch(
+      jsonResponse({ id: 1 }, { headers: { etag: '"v1"' } }),
+      new Response(null, { status: 304, headers: { "cache-control": "no-store" } }),
+      jsonResponse({ id: 2 }),
+    );
+    const store = new MemoryCacheStore();
+    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: { ttl: 0, store } });
+
+    await api.get("/users/1");
+    const second = await api.get("/users/1");
+
+    expect(second.data).toEqual({ id: 1 });
+    expect(store.size).toBe(0);
+  });
+
   it("sends If-Modified-Since when there is no ETag", async () => {
     const lastModified = "Mon, 01 Jan 2024 00:00:00 GMT";
     const fetch = mockFetch(
@@ -250,6 +298,18 @@ describe("cache integration", () => {
 
     expect(fetch.calls).toHaveLength(2);
     expect(after.data).toEqual({ v: 2 });
+  });
+
+  it("invalidating by URL skips entries stored under a custom, non-JSON key", async () => {
+    const fetch = mockFetch(jsonResponse({ v: 1 }), jsonResponse({ v: 2 }));
+    const api = createClient({ baseURL: "https://api.test", fetch, responseCache: 10_000 });
+
+    await api.get("/custom", { responseCache: { ttl: 10_000, key: () => "custom:1" } });
+    await api.get("/users/1");
+    await expect(api.cache.invalidate("/users/1")).resolves.toBeUndefined();
+
+    await api.get("/users/1");
+    expect(fetch.calls).toHaveLength(3);
   });
 
   it("invalidates by predicate", async () => {

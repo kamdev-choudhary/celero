@@ -1,3 +1,6 @@
+import { Listeners } from "./notify.js";
+import type { NetworkMode } from "./types.js";
+
 /**
  * Tracks window focus and network availability.
  *
@@ -5,7 +8,7 @@
  * and test environments behave predictably instead of never refetching.
  */
 class EventManager {
-  #listeners = new Set<() => void>();
+  readonly #listeners = new Listeners();
   #value: boolean;
   #cleanup: (() => void) | undefined;
   #setup: (notify: () => void) => (() => void) | undefined;
@@ -23,21 +26,19 @@ class EventManager {
   set(value: boolean): void {
     if (this.#value === value) return;
     this.#value = value;
-    for (const listener of this.#listeners) listener();
+    this.#listeners.emit();
   }
 
   subscribe(listener: () => void): () => void {
-    this.#listeners.add(listener);
+    const remove = this.#listeners.add(listener);
 
     // Attach the DOM listeners lazily, only while something cares.
     if (this.#listeners.size === 1) {
-      this.#cleanup = this.#setup(() => {
-        for (const each of this.#listeners) each();
-      });
+      this.#cleanup = this.#setup(() => this.#listeners.emit());
     }
 
     return () => {
-      this.#listeners.delete(listener);
+      remove();
       if (this.#listeners.size === 0) {
         this.#cleanup?.();
         this.#cleanup = undefined;
@@ -83,6 +84,16 @@ export const onlineManager = new EventManager(
     };
   },
 );
+
+/**
+ * True when a request in this network mode has to wait for connectivity.
+ *
+ * Shared by queries, which pause, and mutations, which queue — so the two can
+ * never disagree about what "offline" means.
+ */
+export function mustWaitForNetwork(networkMode: NetworkMode | undefined): boolean {
+  return (networkMode ?? "online") === "online" && !onlineManager.value;
+}
 
 /**
  * True when the document is focused, or when there is no document.

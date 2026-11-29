@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo } from "react";
 import type { InfiniteQueryHandle, QueryClient } from "../query/client.js";
 import { hashKey } from "../query/keys.js";
 import type { InfiniteData, InfiniteQueryOptions, QueryState } from "../query/types.js";
 import { useQueryClient } from "./context.js";
+import { useStore } from "./store.js";
 
 /** What `useInfiniteQuery` returns. */
 export interface UseInfiniteQueryResult<TData = unknown, TPageParam = unknown>
@@ -45,15 +46,23 @@ export function useInfiniteQuery<TData = unknown, TError = unknown, TPageParam =
     [client, keyHash],
   );
 
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => handle.subscribe(() => onStoreChange()),
-    [handle],
-  );
   // The query state object is replaced on every change, so its identity is a
   // valid snapshot for `useSyncExternalStore`.
-  const getSnapshot = useCallback(() => handle.getState(), [handle]);
+  const state = useStore(
+    (onChange) => handle.subscribe(onChange),
+    () => handle.getState(),
+    [handle],
+  );
 
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  // Stable per handle, so they are safe in dependency arrays.
+  const actions = useMemo(
+    () => ({
+      fetchNextPage: () => handle.fetchNextPage(),
+      fetchPreviousPage: () => handle.fetchPreviousPage(),
+      refetch: () => handle.refetch(),
+    }),
+    [handle],
+  );
 
   // Load the first page once mounted, not during render.
   useEffect(() => {
@@ -67,8 +76,6 @@ export function useInfiniteQuery<TData = unknown, TError = unknown, TPageParam =
     pages: handle.pages,
     hasNextPage: handle.hasNextPage,
     hasPreviousPage: handle.hasPreviousPage,
-    fetchNextPage: () => handle.fetchNextPage(),
-    fetchPreviousPage: () => handle.fetchPreviousPage(),
-    refetch: () => handle.refetch(),
+    ...actions,
   };
 }

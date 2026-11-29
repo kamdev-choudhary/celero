@@ -18,7 +18,7 @@ import {
   parseStaleWhileRevalidate,
 } from "./cache.js";
 import { CircuitBreaker, defaultBreakerKey, defaultIsFailure } from "./breaker.js";
-import { defaultValidateStatus } from "./config.js";
+import { resolveValidateStatus } from "./config.js";
 import { Deduper } from "./dedup.js";
 import { DEFAULT_VARY_HEADERS, requestKey } from "./key.js";
 
@@ -85,6 +85,14 @@ export function resolveBreakerOptions(
   return value === true ? {} : value;
 }
 
+/** The cache/dedup identity of a request: a custom `key`, or method + URL + vary. */
+function keyFor(
+  options: { key?: (request: ResolvedRequest) => string; vary: ReadonlyArray<string> },
+  request: ResolvedRequest,
+): string {
+  return options.key ? options.key(request) : requestKey(request, options.vary);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Cache entries                                                               */
 /* -------------------------------------------------------------------------- */
@@ -106,6 +114,50 @@ function fromEntry(entry: CacheEntry, request: ResolvedRequest): CeleroResponse 
   };
 }
 
+/** How long a response stays fresh, then usable-while-stale, in ms. */
+interface FreshnessWindow {
+  ttl: number;
+  staleWindow: number;
+}
+
+/**
+ * Reads a response's freshness from its headers, falling back to the
+ * configured policy.
+ *
+ * Returns `undefined` when the response forbids storage. Shared by first
+ * storage and by `304` renewal so the two can never disagree.
+ */
+function freshnessWindow(
+  headers: Headers,
+  options: ResolvedCache,
+): FreshnessWindow | undefined {
+  if (!options.respectCacheControl) {
+    return { ttl: options.ttl, staleWindow: options.staleWhileRevalidate };
+  }
+
+  const cacheControl = headers.get("cache-control");
+  if (isUncacheable(cacheControl)) return undefined;
+
+  return {
+    // `no-cache` means "store it, but revalidate before every reuse".
+    ttl: mustRevalidate(cacheControl) ? 0 : (parseMaxAge(cacheControl) ?? options.ttl),
+    staleWindow: parseStaleWhileRevalidate(cacheControl) ?? options.staleWhileRevalidate,
+  };
+}
+
+function withWindow(
+  entry: Omit<CacheEntry, "storedAt" | "staleAt" | "expiresAt">,
+  window: FreshnessWindow,
+  now: number,
+): CacheEntry {
+  return {
+    ...entry,
+    storedAt: now,
+    staleAt: now + window.ttl,
+    expiresAt: now + window.ttl + window.staleWindow,
+  };
+}
+
 /**
  * Decides whether a response is worth storing, and for how long.
  *
@@ -119,48 +171,69 @@ function toEntry(
 ): CacheEntry | undefined {
   if (!response.ok) return undefined;
 
-  const cacheControl = response.headers.get("cache-control");
-  if (options.respectCacheControl && isUncacheable(cacheControl)) return undefined;
-
-  const headerMaxAge = options.respectCacheControl ? parseMaxAge(cacheControl) : undefined;
-  const headerSwr = options.respectCacheControl
-    ? parseStaleWhileRevalidate(cacheControl)
-    : undefined;
-
-  // `no-cache` means "store it, but revalidate before every reuse".
-  const ttl =
-    options.respectCacheControl && mustRevalidate(cacheControl)
-      ? 0
-      : (headerMaxAge ?? options.ttl);
-  const staleWindow = headerSwr ?? options.staleWhileRevalidate;
+  const window = freshnessWindow(response.headers, options);
+  if (!window) return undefined;
 
   const etag = response.headers.get("etag") ?? undefined;
   const lastModified = response.headers.get("last-modified") ?? undefined;
 
-  if (ttl <= 0 && staleWindow <= 0 && !etag && !lastModified) return undefined;
+  if (window.ttl <= 0 && window.staleWindow <= 0 && !etag && !lastModified) return undefined;
 
-  return {
-    data: response.data,
-    status: response.status,
-    statusText: response.statusText,
-    headers: [...response.headers],
-    url: response.url,
-    storedAt: now,
-    staleAt: now + ttl,
-    expiresAt: now + ttl + staleWindow,
-    etag,
-    lastModified,
-  };
+  return withWindow(
+    {
+      data: response.data,
+      status: response.status,
+      statusText: response.statusText,
+      headers: [...response.headers],
+      url: response.url,
+      etag,
+      lastModified,
+    },
+    window,
+    now,
+  );
 }
 
-/** Extends a stored entry's life after the server answered `304`. */
-function renewEntry(entry: CacheEntry, options: ResolvedCache, now: number): CacheEntry {
-  return {
-    ...entry,
-    storedAt: now,
-    staleAt: now + options.ttl,
-    expiresAt: now + options.ttl + options.staleWhileRevalidate,
-  };
+/**
+ * Headers a `304` must not overwrite on the stored response.
+ *
+ * They describe the empty `304` body, not the representation being reused
+ * (RFC 9111 §3.2).
+ */
+const BODY_HEADERS = new Set(["content-length", "content-encoding", "transfer-encoding"]);
+
+/**
+ * Renews a stored entry after the server answered `304 Not Modified`.
+ *
+ * The `304`'s headers replace the stored ones, as RFC 9111 §4.3.4 requires,
+ * so a fresh `Cache-Control: max-age` or a rotated `ETag` takes effect rather
+ * than the entry being renewed on the old terms. Returns `undefined` when the
+ * new headers forbid storage.
+ */
+function renewEntry(
+  entry: CacheEntry,
+  notModified: CeleroResponse,
+  options: ResolvedCache,
+  now: number,
+): CacheEntry | undefined {
+  const headers = new Headers(entry.headers);
+  notModified.headers.forEach((value, name) => {
+    if (!BODY_HEADERS.has(name)) headers.set(name, value);
+  });
+
+  const window = freshnessWindow(headers, options);
+  if (!window) return undefined;
+
+  return withWindow(
+    {
+      ...entry,
+      headers: [...headers],
+      etag: headers.get("etag") ?? undefined,
+      lastModified: headers.get("last-modified") ?? undefined,
+    },
+    window,
+    now,
+  );
 }
 
 /** Adds conditional headers so the server can answer `304 Not Modified`. */
@@ -169,11 +242,10 @@ function conditionalRequest(request: ResolvedRequest, entry: CacheEntry): Resolv
   if (entry.etag) headers["if-none-match"] = entry.etag;
   else if (entry.lastModified) headers["if-modified-since"] = entry.lastModified;
 
-  const original = request.options.validateStatus;
   // 304 is outside the default success range, so it has to be allowed through
   // for the revalidation to be observable rather than thrown.
-  const validateStatus =
-    original === null ? null : (status: number) => status === 304 || (original ?? defaultValidateStatus)(status);
+  const original = resolveValidateStatus(request.options.validateStatus);
+  const validateStatus = (status: number) => status === 304 || original(status);
 
   return {
     ...request,
@@ -221,7 +293,7 @@ function withDedup(
   const options = resolveDedupOptions(request.options.dedup);
   if (!options || !options.methods.includes(request.method)) return send(request);
 
-  const key = options.key ? options.key(request) : requestKey(request, options.vary);
+  const key = keyFor(options, request);
   return runtime.deduper.run(key, request, request.options.signal, (signal) =>
     send(request, signal),
   );
@@ -243,7 +315,7 @@ async function withCache(
   if (!options || !options.methods.includes(request.method)) return toNetwork(request);
 
   const store = options.store ?? runtime.cacheStore;
-  const key = options.key ? options.key(request) : requestKey(request, options.vary);
+  const key = keyFor(options, request);
 
   const entry = await store.get(key);
   const now = Date.now();
@@ -277,9 +349,12 @@ async function withCache(
       const response = await toNetwork(conditionalRequest(request, entry));
 
       if (response.status === 304) {
-        const renewed = renewEntry(entry, options, Date.now());
-        await store.set(key, renewed);
-        return fromEntry(renewed, request);
+        const renewed = renewEntry(entry, response, options, Date.now());
+        if (renewed) await store.set(key, renewed);
+        else await store.delete(key);
+        // The body is still the one we hold, whatever the new headers say
+        // about storing it from here on.
+        return fromEntry(renewed ?? entry, request);
       }
 
       const stored = toEntry(response, options, Date.now());

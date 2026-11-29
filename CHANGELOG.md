@@ -87,19 +87,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `client.ts` (it is exported from the package root, unchanged) and unexported
   two cache/dedup option resolvers that were only ever used in their own
   module.
-- **ESLint is wired up** (`npm run lint`), with `typescript-eslint`'s
-  type-checked rules and `eslint-plugin-react-hooks`. Two
+- **Linting is wired up** (`npm run lint`), using `oxlint --type-aware`. Two
   `eslint-disable-next-line` comments had been sitting in `src/react` with no
   linter installed to honour them. The first run found a ref written during
   render in `useMutation`, a ref read during render in `useQuery` (now a
-  `useState` initializer, matching `useMutation`) and a non-simple dependency
-  expression in `useStatus`; all three are fixed.
+  `useState` initializer, matching `useMutation`), a non-simple dependency
+  expression in `useStatus`, a needless escape in the JSON content-type regex,
+  a `BroadcastChannel.onmessage` assignment that clobbers other handlers
+  (now `addEventListener`), a dozen redundant type assertions, and a latent
+  bug in a test helper that spread a `HeadersInit` — which may be an array or
+  `Headers` — into an object literal. Rules that are wrong for this project
+  are disabled in `.oxlintrc.json` with the reason recorded inline, including
+  `no-array-sort`, whose `toSorted()` advice would break the declared Node 18
+  floor.
 - CI and the release workflow now run `lint` and `check:package` (`publint
   --strict` and `attw --pack`) alongside the existing typecheck, test and
   build steps. Both were already available as scripts but neither gated
   anything.
 - Coverage no longer counts type-only and barrel modules, which have no
   runtime behaviour to exercise.
+
+- **Internal deduplication.** Body classification (`Blob` / `FormData` /
+  stream guards and byte extraction) lives in one place instead of being
+  re-implemented across encoding, upload progress and retry; the two retry
+  branches in `dispatch` share one context builder; cache freshness is computed
+  by a single function for both first storage and `304` renewal;
+  `validateStatus` defaulting is resolved once. In `celero/query`, a single
+  `createQueryState` replaces three hand-written copies of the initial state,
+  a shared `Listeners` helper replaces six ad-hoc listener sets, queries and
+  mutations share one offline check, and `fetchNextPage` / `fetchPreviousPage`
+  share one implementation. The React hooks share one `useStore` wrapper
+  around `useSyncExternalStore`. No public API changed.
+- `fetchQuery` and `refetchQuery` no longer merge defaults twice per call, and
+  `getQueryDefaults` no longer re-parses every registered prefix on each
+  lookup.
+- `setQueriesData` now broadcasts to other tabs, like `setQueryData` already
+  did.
+- `useMutation`'s `mutate` / `mutateAsync` / `cancel` / `reset` and
+  `useInfiniteQuery`'s `fetchNextPage` / `fetchPreviousPage` / `refetch` keep
+  the same identity across renders, so they are safe in dependency arrays and
+  as props to memoized children.
 
 ### Deprecated
 
@@ -109,6 +136,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test. The functions still work.
 
 ### Fixed
+
+- **`useQuery` dropped client and key-prefix defaults after its first
+  re-render.** The hook re-applies the caller's options after every commit,
+  and `QueryObserver.setOptions` stored them as-is, so defaults such as
+  `staleTime` from `configureQueryClient` or `setQueryDefaults` silently
+  stopped applying. The observer now layers defaults under every
+  `setOptions` call.
+- **A `304 Not Modified` renewed the cache entry on the old terms.** The
+  `304`'s headers are now merged into the stored response (RFC 9111 §4.3.4),
+  so a new `Cache-Control: max-age`, a rotated `ETag`, or a `no-store` on the
+  revalidation response takes effect. Freshness is now read from the merged
+  headers rather than from the configured `ttl` alone, which matches how the
+  entry was first stored.
+- **`cache.invalidate(url)` threw on stores holding custom-key entries.**
+  Keys produced by a custom `responseCache.key` need not be JSON; they are now
+  skipped instead of aborting the sweep with a `SyntaxError`.
 
 - **Stale-while-revalidate started one background refresh per caller.** Every
   request that hit a stale entry kicked off its own revalidation, so a burst of

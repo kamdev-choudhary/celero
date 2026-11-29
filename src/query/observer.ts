@@ -1,6 +1,7 @@
 import { unref } from "../core/timer.js";
 import { focusManager, onlineManager } from "./focus.js";
 import { hashKey } from "./keys.js";
+import { Listeners } from "./notify.js";
 import type { Query } from "./query.js";
 import { replaceEqualDeep } from "./structural.js";
 import type { QueryOptions, QueryState } from "./types.js";
@@ -29,12 +30,15 @@ export interface QueryObserverHandle<TData = unknown, TError = unknown> {
  * nothing is attached until the first subscriber arrives. React renders can
  * run twice, and a constructor that fetched would fetch twice with it.
  */
-export class QueryObserver<TData = unknown, TError = unknown> {
-  #options: QueryOptions<TData, TError, unknown>;
-  #query: Query<TData, TError>;
-  #resolve: (options: QueryOptions<TData, TError, unknown>) => Query<TData, TError>;
+type Options<TData, TError> = QueryOptions<TData, TError, unknown>;
 
-  readonly #listeners = new Set<(state: ObserverState<TData, TError>) => void>();
+export class QueryObserver<TData = unknown, TError = unknown> {
+  #options: Options<TData, TError>;
+  #query: Query<TData, TError>;
+  readonly #resolve: (options: Options<TData, TError>) => Query<TData, TError>;
+  readonly #merge: (options: Options<TData, TError>) => Options<TData, TError>;
+
+  readonly #listeners = new Listeners<[ObserverState<TData, TError>]>();
 
   /**
    * The published state, cached.
@@ -53,13 +57,21 @@ export class QueryObserver<TData = unknown, TError = unknown> {
   /** Data from the previously observed key, for `keepPreviousData`. */
   #previousData: TData | undefined;
 
+  /**
+   * @param resolve Finds or creates the query for a set of (merged) options.
+   * @param merge Layers client and key-prefix defaults under caller options.
+   *   Applied on every `setOptions` too, so a re-render that passes only the
+   *   caller's options cannot strip the defaults the observer started with.
+   */
   constructor(
-    options: QueryOptions<TData, TError, unknown>,
-    resolve: (options: QueryOptions<TData, TError, unknown>) => Query<TData, TError>,
+    options: Options<TData, TError>,
+    resolve: (options: Options<TData, TError>) => Query<TData, TError>,
+    merge: (options: Options<TData, TError>) => Options<TData, TError> = (o) => o,
   ) {
-    this.#options = options;
+    this.#merge = merge;
+    this.#options = merge(options);
     this.#resolve = resolve;
-    this.#query = resolve(options);
+    this.#query = resolve(this.#options);
     this.#view = this.#computeView();
   }
 
@@ -70,11 +82,11 @@ export class QueryObserver<TData = unknown, TError = unknown> {
 
   /** Attaches a listener, activating the observer on the first one. */
   subscribe(listener: (state: ObserverState<TData, TError>) => void): () => void {
-    this.#listeners.add(listener);
+    const remove = this.#listeners.add(listener);
     if (this.#listeners.size === 1) this.#activate();
 
     return () => {
-      this.#listeners.delete(listener);
+      remove();
       if (this.#listeners.size === 0) this.#deactivate();
     };
   }
@@ -191,7 +203,7 @@ export class QueryObserver<TData = unknown, TError = unknown> {
     if (merged === this.#view) return;
 
     this.#view = merged;
-    for (const listener of this.#listeners) listener(this.#view);
+    this.#listeners.emit(merged);
   }
 
   /** Forces a fetch that supersedes anything already in flight. */
@@ -205,7 +217,8 @@ export class QueryObserver<TData = unknown, TError = unknown> {
    * Keeping the previous data around here is what makes paginated lists stop
    * flashing empty between pages.
    */
-  setOptions(options: QueryOptions<TData, TError, unknown>): void {
+  setOptions(next: Options<TData, TError>): void {
+    const options = this.#merge(next);
     const keyChanged = hashKey(options.queryKey) !== this.#query.hash;
     const intervalChanged = options.refetchInterval !== this.#options.refetchInterval;
     const wasDisabled = !this.#enabled();

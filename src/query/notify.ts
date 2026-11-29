@@ -52,3 +52,37 @@ class NotifyManager {
 }
 
 export const notifyManager = new NotifyManager();
+
+/**
+ * A set of listeners with the subscribe/emit plumbing every store here needs.
+ *
+ * `emit` delivers synchronously; `schedule` goes through {@link notifyManager}
+ * so it coalesces with the rest of a batch.
+ */
+export class Listeners<TArgs extends unknown[] = []> {
+  readonly #set = new Set<(...args: TArgs) => void>();
+
+  get size(): number {
+    return this.#set.size;
+  }
+
+  /** Adds a listener and returns the function that removes it. */
+  add(listener: (...args: TArgs) => void): () => void {
+    this.#set.add(listener);
+    return () => {
+      this.#set.delete(listener);
+    };
+  }
+
+  emit(...args: TArgs): void {
+    for (const listener of this.#set) listener(...args);
+  }
+
+  schedule(...args: TArgs): void {
+    for (const listener of this.#set) notifyManager.schedule(() => listener(...args));
+  }
+
+  clear(): void {
+    this.#set.clear();
+  }
+}

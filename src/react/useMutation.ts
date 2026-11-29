@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { QueryClient } from "../query/client.js";
 import type { MutationOptions, MutationState } from "../query/types.js";
 import { useQueryClient } from "./context.js";
+import { useStore } from "./store.js";
 
 /** What `useMutation` returns. */
 export interface UseMutationResult<TData = unknown, TError = unknown, TVariables = unknown>
@@ -76,36 +77,31 @@ export function useMutation<
     }),
   );
 
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => mutation.subscribe(() => onStoreChange()),
-    [mutation],
-  );
-  const getSnapshot = useCallback(() => mutation.getState(), [mutation]);
-
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-
-  const mutateAsync = useCallback(
-    (variables: TVariables) => mutation.mutate(variables),
+  const state = useStore(
+    (onChange) => mutation.subscribe(onChange),
+    () => mutation.getState(),
     [mutation],
   );
 
-  const mutate = useCallback(
-    (variables: TVariables) => {
-      // Swallowed deliberately: the rejection is already reflected in `error`,
-      // and an event handler should not produce an unhandled rejection.
-      void mutation.mutate(variables).catch(() => undefined);
-    },
+  // Stable for the life of the hook, so they are safe in dependency arrays and
+  // as props to memoized children.
+  const actions = useMemo(
+    () => ({
+      mutate: (variables: TVariables) => {
+        // Swallowed deliberately: the rejection is already reflected in
+        // `error`, and an event handler should not produce an unhandled
+        // rejection.
+        void mutation.mutate(variables).catch(() => undefined);
+      },
+      mutateAsync: (variables: TVariables) => mutation.mutate(variables),
+      cancel: () => mutation.cancel(),
+      reset: () => mutation.reset(),
+    }),
     [mutation],
   );
 
   // Release the mutation from the client, not merely cancel it.
   useEffect(() => () => mutation.dispose(), [mutation]);
 
-  return {
-    ...state,
-    mutate,
-    mutateAsync,
-    cancel: () => mutation.cancel(),
-    reset: () => mutation.reset(),
-  };
+  return { ...state, ...actions };
 }

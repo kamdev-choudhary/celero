@@ -3,7 +3,12 @@ import { useState } from "react";
 import { act, render, screen, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "../src/query/client.js";
-import { QueryClientProvider, useQuery } from "../src/react/index.js";
+import {
+  QueryClientProvider,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+} from "../src/react/index.js";
 
 afterEach(cleanup);
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -107,5 +112,32 @@ describe("react regressions", () => {
     act(() => screen.getByText("next").click());
     await waitFor(() => expect(screen.getByText("page-2")).toBeTruthy());
     expect(screen.getByText("fresh")).toBeTruthy();
+  });
+
+  it("action callbacks keep their identity across renders", async () => {
+    const client = new QueryClient();
+    const seen = { mutate: new Set<unknown>(), next: new Set<unknown>() };
+
+    function Page() {
+      const [n, setN] = useState(0);
+      const mutation = useMutation({ mutationFn: async () => n });
+      const feed = useInfiniteQuery({
+        queryKey: ["feed"],
+        queryFn: async ({ pageParam }) => pageParam,
+        initialPageParam: 0,
+        getNextPageParam: (last: number) => (last < 2 ? last + 1 : undefined),
+      });
+      seen.mutate.add(mutation.mutate);
+      seen.next.add(feed.fetchNextPage);
+      return <button onClick={() => setN((v) => v + 1)}>render {n}</button>;
+    }
+
+    render(<Page />, { wrapper: wrap(client) });
+    await tick();
+    act(() => screen.getByText(/render/).click());
+    act(() => screen.getByText(/render/).click());
+
+    expect(seen.mutate.size).toBe(1);
+    expect(seen.next.size).toBe(1);
   });
 });

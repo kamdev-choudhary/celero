@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { QueryClient } from "../query/client.js";
 import type { QueryObserver, ObserverState } from "../query/observer.js";
 import type { QueryOptions } from "../query/types.js";
 import { useQueryClient } from "./context.js";
+import { useStore } from "./store.js";
 
 /** What `useQuery` returns. */
 export interface UseQueryResult<
@@ -56,13 +57,11 @@ export function useQuery<TData = unknown, TError = unknown>(
     observer.setOptions(options);
   });
 
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => observer.subscribe(() => onStoreChange()),
+  const state = useStore(
+    (onChange) => observer.subscribe(onChange),
+    () => observer.getState(),
     [observer],
   );
-  const getSnapshot = useCallback(() => observer.getState(), [observer]);
-
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const refetch = useCallback(() => observer.refetch(), [observer]);
 

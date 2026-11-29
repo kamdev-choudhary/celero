@@ -1,10 +1,60 @@
 import { unref } from "../core/timer.js";
-import { onlineManager } from "./focus.js";
-import { notifyManager } from "./notify.js";
+import { mustWaitForNetwork } from "./focus.js";
+import { Listeners } from "./notify.js";
 import { replaceEqualDeep } from "./structural.js";
 import { hashKey, type QueryKey } from "./keys.js";
 import { withRetry } from "./retry.js";
 import type { QueryOptions, QueryState } from "./types.js";
+
+/**
+ * Builds a query state with every derived flag filled in.
+ *
+ * The one place a `QueryState` is assembled from scratch, so the initial
+ * state, a reset and the empty placeholder an infinite handle reports before
+ * its first fetch cannot drift apart.
+ */
+export function createQueryState<TData = unknown, TError = unknown>(
+  data?: TData,
+  dataUpdatedAt = 0,
+): QueryState<TData, TError> {
+  const hasData = data !== undefined;
+  return deriveFlags<TData, TError>(
+    {
+      status: hasData ? "success" : "pending",
+      fetchStatus: "idle",
+      data,
+      error: undefined,
+      dataUpdatedAt: hasData ? dataUpdatedAt : 0,
+      errorUpdatedAt: 0,
+      failureCount: 0,
+      isPlaceholder: false,
+    },
+    true,
+  );
+}
+
+type BaseState<TData, TError> = Omit<
+  QueryState<TData, TError>,
+  "isStale" | "isFetching" | "isSuccess" | "isError" | "isPending" | "isLoading" | "isRefetching"
+>;
+
+function deriveFlags<TData, TError>(
+  state: BaseState<TData, TError>,
+  isStale: boolean,
+): QueryState<TData, TError> {
+  const isFetching = state.fetchStatus === "fetching";
+  const isPending = state.status === "pending";
+  return {
+    ...state,
+    isStale,
+    isFetching,
+    isSuccess: state.status === "success",
+    isError: state.status === "error",
+    isPending,
+    isLoading: isPending && isFetching,
+    isRefetching: isFetching && !isPending,
+  };
+}
 
 /**
  * One cached query.
@@ -20,14 +70,14 @@ export class Query<TData = unknown, TError = unknown> {
   state: QueryState<TData, TError>;
   options: QueryOptions<TData, TError, unknown>;
 
-  readonly #observers = new Set<() => void>();
+  readonly #observers = new Listeners();
   /**
    * Listeners that watch state without counting as observers.
    *
    * Cache events and devtools must not keep a query alive or make it look
    * active — only a real consumer should do that.
    */
-  readonly #watchers = new Set<() => void>();
+  readonly #watchers = new Listeners();
   #promise: Promise<TData> | undefined;
   #controller: AbortController | undefined;
   #gcTimer: ReturnType<typeof setTimeout> | undefined;
@@ -46,24 +96,11 @@ export class Query<TData = unknown, TError = unknown> {
       ? (options.initialData as () => TData)()
       : options.initialData;
 
-    this.state = {
-      status: initial !== undefined ? "success" : "pending",
-      fetchStatus: "idle",
-      data: initial,
-      error: undefined,
-      dataUpdatedAt: initial !== undefined ? (options.initialDataUpdatedAt ?? Date.now()) : 0,
-      errorUpdatedAt: 0,
-      failureCount: 0,
-      isSuccess: initial !== undefined,
-      isError: false,
-      isPending: initial === undefined,
-      isStale: true,
-      isFetching: false,
-      isLoading: initial === undefined,
-      isRefetching: false,
-      isPlaceholder: false,
-    };
-    this.#recomputeDerived();
+    this.state = createQueryState<TData, TError>(
+      initial,
+      options.initialDataUpdatedAt ?? Date.now(),
+    );
+    this.state.isStale = this.isStale();
   }
 
   /**
@@ -86,48 +123,42 @@ export class Query<TData = unknown, TError = unknown> {
 
   /** True when the data is older than `staleTime`. */
   isStale(now = Date.now()): boolean {
-    if (this.state.dataUpdatedAt === 0) return true;
-    const staleTime = this.options.staleTime ?? 0;
-    return now - this.state.dataUpdatedAt >= staleTime;
+    return this.#isStaleAt(this.state.dataUpdatedAt, now);
+  }
+
+  #isStaleAt(dataUpdatedAt: number, now = Date.now()): boolean {
+    if (dataUpdatedAt === 0) return true;
+    return now - dataUpdatedAt >= (this.options.staleTime ?? 0);
   }
 
   subscribe(listener: () => void): () => void {
-    this.#observers.add(listener);
+    const remove = this.#observers.add(listener);
     this.#cancelGarbageCollection();
 
     return () => {
-      this.#observers.delete(listener);
+      remove();
       if (this.#observers.size === 0) this.#scheduleGarbageCollection();
     };
   }
 
-  #notify(): void {
-    // Batched, so twenty invalidations become one render pass rather than twenty.
-    for (const listener of this.#observers) notifyManager.schedule(listener);
-    for (const listener of this.#watchers) notifyManager.schedule(listener);
-  }
-
   /** Watches state changes without affecting observer count or collection. */
   watch(listener: () => void): () => void {
-    this.#watchers.add(listener);
-    return () => this.#watchers.delete(listener);
+    return this.#watchers.add(listener);
   }
 
-  #recomputeDerived(): void {
-    const state = this.state;
-    state.isStale = this.isStale();
-    state.isFetching = state.fetchStatus === "fetching";
-    state.isSuccess = state.status === "success";
-    state.isError = state.status === "error";
-    state.isPending = state.status === "pending";
-    state.isLoading = state.isPending && state.isFetching;
-    state.isRefetching = state.isFetching && !state.isPending;
+  #setState(patch: Partial<BaseState<TData, TError>>): void {
+    const next = { ...this.state, ...patch };
+    this.state = deriveFlags(next, this.#isStaleAt(next.dataUpdatedAt));
+    // Batched, so twenty invalidations become one render pass rather than twenty.
+    this.#observers.schedule();
+    this.#watchers.schedule();
   }
 
-  #setState(patch: Partial<QueryState<TData, TError>>): void {
-    this.state = { ...this.state, ...patch };
-    this.#recomputeDerived();
-    this.#notify();
+  /** Applies structural sharing against the current data, unless disabled. */
+  #share(next: TData): TData {
+    return this.options.structuralSharing === false
+      ? next
+      : replaceEqualDeep(this.state.data, next);
   }
 
   #scheduleGarbageCollection(): void {
@@ -157,10 +188,7 @@ export class Query<TData = unknown, TError = unknown> {
         ? (updater as (previous: TData | undefined) => TData)(this.state.data)
         : updater;
 
-    const next =
-      this.options.structuralSharing === false
-        ? produced
-        : replaceEqualDeep(this.state.data, produced);
+    const next = this.#share(produced);
 
     this.#setState({
       data: next,
@@ -180,15 +208,7 @@ export class Query<TData = unknown, TError = unknown> {
    */
   reset(): void {
     this.cancel();
-    this.#setState({
-      status: "pending",
-      data: undefined,
-      error: undefined,
-      dataUpdatedAt: 0,
-      errorUpdatedAt: 0,
-      failureCount: 0,
-      isPlaceholder: false,
-    });
+    this.#setState(createQueryState<TData, TError>());
   }
 
   /** Marks the data stale without discarding it. */
@@ -217,8 +237,7 @@ export class Query<TData = unknown, TError = unknown> {
     // A request that cannot reach the network should wait, not burn retries.
     // Resolving with the cached data — which may be nothing at all — is why
     // this returns `TData | undefined` rather than pretending otherwise.
-    const networkMode = this.options.networkMode ?? "online";
-    if (networkMode === "online" && !onlineManager.value) {
+    if (mustWaitForNetwork(this.options.networkMode)) {
       this.#setState({ fetchStatus: "paused" });
       return Promise.resolve(this.state.data);
     }
@@ -231,10 +250,7 @@ export class Query<TData = unknown, TError = unknown> {
     const promise = this.#run(controller.signal)
       .then((raw) => {
         if (controller.signal.aborted) return raw;
-        const data =
-          this.options.structuralSharing === false
-            ? raw
-            : replaceEqualDeep(this.state.data, raw);
+        const data = this.#share(raw);
         this.#setState({
           status: "success",
           data,

@@ -1,4 +1,5 @@
 import { unref } from "./timer.js";
+
 /** Reason attached to an abort raised by Celero's own timeout. */
 export const TIMEOUT_REASON = Symbol.for("celero.timeout");
 
@@ -66,15 +67,16 @@ export function createAbortHandle(
   };
 }
 
-/** True when a thrown value is an abort rather than a transport failure. */
+/**
+ * True when a thrown value is an abort rather than a transport failure.
+ *
+ * Checked by name, not `instanceof DOMException`: undici, polyfills and
+ * test doubles all throw abort errors that are not `DOMException`s.
+ */
 export function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException
-    ? error.name === "AbortError" || error.name === "TimeoutError"
-    : typeof error === "object" &&
-        error !== null &&
-        "name" in error &&
-        ((error as { name?: unknown }).name === "AbortError" ||
-          (error as { name?: unknown }).name === "TimeoutError");
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === "AbortError" || name === "TimeoutError";
 }
 
 /** Sleeps, rejecting early if the signal aborts so retries stay cancelable. */
