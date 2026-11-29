@@ -221,7 +221,8 @@ export class Query<TData = unknown, TError = unknown> {
     this.#controller?.abort();
     this.#controller = undefined;
     this.#promise = undefined;
-    if (this.state.fetchStatus === "fetching") this.#setState({ fetchStatus: "idle" });
+    // `"paused"` too: a fetch waiting for the network is still a fetch.
+    if (this.state.fetchStatus !== "idle") this.#setState({ fetchStatus: "idle" });
   }
 
   /**
@@ -237,6 +238,8 @@ export class Query<TData = unknown, TError = unknown> {
     // A request that cannot reach the network should wait, not burn retries.
     // Resolving with the cached data — which may be nothing at all — is why
     // this returns `TData | undefined` rather than pretending otherwise.
+    // `"offlineFirst"` skips this and makes one attempt regardless; its
+    // retries pause instead (see `#run`).
     if (mustWaitForNetwork(this.options.networkMode)) {
       this.#setState({ fetchStatus: "paused" });
       return Promise.resolve(this.state.data);
@@ -314,6 +317,11 @@ export class Query<TData = unknown, TError = unknown> {
       3,
       signal,
       (failureCount) => this.#setState({ failureCount }),
+      {
+        networkMode: this.options.networkMode,
+        onPause: () => this.#setState({ fetchStatus: "paused" }),
+        onContinue: () => this.#setState({ fetchStatus: "fetching" }),
+      },
     );
   }
 

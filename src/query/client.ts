@@ -515,7 +515,7 @@ export class QueryClient {
 
   /** Runs mutations that were paused while offline. */
   async resumePausedMutations(): Promise<void> {
-    const paused = [...this.#mutations].filter((mutation) => mutation.isPaused);
+    const paused = [...this.#mutations].filter((mutation) => mutation.isQueued);
     await Promise.all(
       paused.map((mutation) => mutation.resume().catch(() => undefined)),
     );

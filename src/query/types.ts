@@ -57,9 +57,14 @@ export interface QueryState<TData = unknown, TError = unknown> {
 /**
  * How a query behaves when the network is unavailable.
  *
- * `"online"` waits rather than burning a retry budget on a request that cannot
- * succeed; `"always"` ignores connectivity, which suits queries served from a
- * local cache or a service worker.
+ * - `"online"` (default) does not start while offline — a query pauses, a
+ *   mutation is queued — and a retry that comes due offline waits for the
+ *   network rather than burning the retry budget.
+ * - `"offlineFirst"` always makes the first attempt, because a service worker
+ *   or the HTTP cache may answer it. If that attempt fails while offline,
+ *   retries pause until the network returns, exactly as in `"online"`.
+ * - `"always"` ignores connectivity entirely, for functions that never touch
+ *   the network.
  */
 export type NetworkMode = "online" | "always" | "offlineFirst";
 

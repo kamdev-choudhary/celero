@@ -34,6 +34,8 @@ export class Mutation<
     [MutationState<TData, TError, TVariables>]
   >();
   #controller: AbortController | undefined;
+  /** Set while a retry waits for the network to return. */
+  #retryPaused = false;
   /**
    * Set while this mutation waits for the network.
    *
@@ -65,7 +67,7 @@ export class Mutation<
     state.isPending = state.status === "pending";
     state.isSuccess = state.status === "success";
     state.isError = state.status === "error";
-    state.isPaused = this.#paused !== undefined;
+    state.isPaused = this.isPaused;
     this.#listeners.emit(state);
   }
 
@@ -85,8 +87,21 @@ export class Mutation<
     });
   }
 
-  /** True while this mutation is queued waiting for connectivity. */
+  /**
+   * True while this mutation waits for connectivity: either queued before its
+   * first attempt (`"online"`), or holding a retry (`"offlineFirst"`, or an
+   * `"online"` mutation that lost the network mid-flight).
+   */
   get isPaused(): boolean {
+    return this.#paused !== undefined || this.#retryPaused;
+  }
+
+  /**
+   * True while queued before its first attempt. Only these need
+   * {@link resume}: a paused retry continues by itself when the network
+   * returns.
+   */
+  get isQueued(): boolean {
     return this.#paused !== undefined;
   }
 
@@ -157,13 +172,28 @@ export class Mutation<
         // Writes are not safe to replay, so they do not retry by default.
         0,
         controller.signal,
+        undefined,
+        {
+          networkMode: this.#options.networkMode,
+          onPause: () => {
+            this.#retryPaused = true;
+            this.#setState({});
+          },
+          onContinue: () => {
+            this.#retryPaused = false;
+            this.#setState({});
+          },
+        },
       );
 
+      this.#retryPaused = false;
       this.#setState({ status: "success", data, error: undefined });
       await this.#options.onSuccess?.(data, variables, context);
       await this.#options.onSettled?.(data, undefined, variables, context);
       return data;
     } catch (error) {
+      // Canceling during a paused retry lands here too; it is no longer waiting.
+      this.#retryPaused = false;
       this.#setState({ status: "error", error: error as TError });
       // `onError` receives the context from `onMutate`, which is what a
       // rollback needs to restore the previous value.

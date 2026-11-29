@@ -1,4 +1,6 @@
 import { sleep } from "../core/signal.js";
+import { mustPauseRetries, waitForOnline } from "./focus.js";
+import type { NetworkMode } from "./types.js";
 
 /** The reason an aborted signal carries, with a usable fallback. */
 function abortReason(signal: AbortSignal): unknown {
@@ -38,6 +40,19 @@ export function retryDelay<TError>(
   return Math.min(1000 * 2 ** (failureCount - 1), 30_000);
 }
 
+/** Connectivity handling for {@link withRetry}. */
+export interface RetryNetworkOptions {
+  /**
+   * Retries pause while offline unless this is `"always"`. Defaults to
+   * `"online"`.
+   */
+  networkMode?: NetworkMode;
+  /** Called when a retry starts waiting for the network. */
+  onPause?: () => void;
+  /** Called when the network returns and the retry goes ahead. */
+  onContinue?: () => void;
+}
+
 /**
  * Runs an operation, retrying per the policy.
  *
@@ -50,6 +65,7 @@ export async function withRetry<T, TError = unknown>(
   fallbackAttempts: number,
   signal: AbortSignal,
   onFailure?: (failureCount: number, error: TError) => void,
+  network: RetryNetworkOptions = {},
 ): Promise<T> {
   let failureCount = 0;
 
@@ -70,6 +86,15 @@ export async function withRetry<T, TError = unknown>(
 
       if (!shouldRetry(policy, fallbackAttempts, failureCount, error as TError)) throw error;
       await sleep(retryDelay(policy, failureCount, error as TError), signal);
+
+      // A retry that cannot reach the network would only burn the budget and
+      // report a failure the user can do nothing about. Wait for it instead;
+      // the signal still cancels the wait.
+      if (mustPauseRetries(network.networkMode)) {
+        network.onPause?.();
+        await waitForOnline(signal);
+        network.onContinue?.();
+      }
     }
   }
 }
