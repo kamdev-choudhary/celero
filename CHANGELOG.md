@@ -107,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Coverage no longer counts type-only and barrel modules, which have no
   runtime behaviour to exercise.
 
+- **Development uses pnpm.** `pnpm-lock.yaml` replaces `package-lock.json`
+  (converted with `pnpm import`, so every dependency kept its resolved
+  version), `packageManager` pins pnpm 12.18.0, and CI and the release
+  workflow install with `pnpm install --frozen-lockfile`. Consumers are
+  unaffected: the published package is the same, installable with any client.
 - **Internal deduplication.** Body classification (`Blob` / `FormData` /
   stream guards and byte extraction) lives in one place instead of being
   re-implemented across encoding, upload progress and retry; the two retry
